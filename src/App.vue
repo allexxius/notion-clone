@@ -27,7 +27,11 @@ import Sidebar from './components/Sidebar.vue'
 
 const name = ref('')
 const email = ref('')
+const password = ref('')
+const confirmPassword = ref('')
+const authMode = ref('login')
 const error = ref('')
+const accounts = ref([])
 const profile = ref(null)
 const signedIn = computed(() => profile.value !== null)
 const sidebarOpen = ref(true)
@@ -498,6 +502,22 @@ watch(currentPage, page => {
 
 onMounted(() => {
   window.addEventListener('equation-edit', handleEquationEdit)
+  try {
+    const savedAccounts = JSON.parse(localStorage.getItem('notion-clone-accounts') || '[]')
+    accounts.value = Array.isArray(savedAccounts) ? savedAccounts : []
+  } catch {
+    accounts.value = []
+  }
+  const savedSession = localStorage.getItem('notion-clone-session')
+  if (savedSession) {
+    try {
+      const session = JSON.parse(savedSession)
+      profile.value = accounts.value.find(account => account.id === session.accountId) || null
+      if (profile.value) localStorage.setItem('notion-clone-profile', JSON.stringify(profile.value))
+    } catch {
+      localStorage.removeItem('notion-clone-session')
+    }
+  }
   settingsTheme.value = localStorage.getItem('notion-clone-theme') || 'system'
   applyTheme(settingsTheme.value)
   themeMedia = window.matchMedia('(prefers-color-scheme: dark)')
@@ -505,15 +525,6 @@ onMounted(() => {
     if (settingsTheme.value === 'system') applyTheme('system')
   }
   themeMedia.addEventListener?.('change', themeMediaHandler)
-  const savedProfile = localStorage.getItem('notion-clone-profile')
-  if (savedProfile) {
-    try {
-      profile.value = JSON.parse(savedProfile)
-    } catch {
-      localStorage.removeItem('notion-clone-profile')
-    }
-  }
-
   const savedPages = localStorage.getItem('notion-clone-pages')
   if (savedPages) {
     try {
@@ -729,23 +740,114 @@ function escapeHtml(text) {
   })[character])
 }
 
-function logIn() {
+function bytesToBase64(bytes) {
+  return btoa(String.fromCharCode(...new Uint8Array(bytes)))
+}
+
+function base64ToBytes(value) {
+  const binary = atob(value)
+  return Uint8Array.from(binary, character => character.charCodeAt(0))
+}
+
+async function hashPassword(passwordValue, saltValue) {
+  const encoder = new TextEncoder()
+  const key = await crypto.subtle.importKey('raw', encoder.encode(passwordValue), 'PBKDF2', false, ['deriveBits'])
+  const derived = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt: base64ToBytes(saltValue), iterations: 150000, hash: 'SHA-256' },
+    key,
+    256
+  )
+  return bytesToBase64(derived)
+}
+
+function newSalt() {
+  return bytesToBase64(crypto.getRandomValues(new Uint8Array(16)))
+}
+
+async function createAccount() {
   const displayName = name.value.trim()
+  const displayEmail = email.value.trim()
   if (!displayName) {
     error.value = 'Please enter your name.'
     return
   }
+  if (accounts.value.some(account => account.name.toLocaleLowerCase() === displayName.toLocaleLowerCase())) {
+    error.value = 'That account name is already in use.'
+    return
+  }
+  if (password.value.length < 8) {
+    error.value = 'Password must be at least 8 characters.'
+    return
+  }
+  if (password.value !== confirmPassword.value) {
+    error.value = 'Passwords do not match.'
+    return
+  }
 
-  profile.value = { name: displayName, email: email.value.trim() }
-  localStorage.setItem('notion-clone-profile', JSON.stringify(profile.value))
-  error.value = ''
+  try {
+    const salt = newSalt()
+    const account = {
+      id: crypto.randomUUID?.() || String(Date.now()),
+      name: displayName,
+      email: displayEmail,
+      salt,
+      passwordHash: await hashPassword(password.value, salt)
+    }
+    accounts.value.push(account)
+    localStorage.setItem('notion-clone-accounts', JSON.stringify(accounts.value))
+    profile.value = account
+    localStorage.setItem('notion-clone-profile', JSON.stringify(account))
+    localStorage.setItem('notion-clone-session', JSON.stringify({ accountId: account.id }))
+    password.value = ''
+    confirmPassword.value = ''
+    error.value = ''
+  } catch {
+    error.value = 'Could not create the account in this browser.'
+  }
+}
+
+async function logIn() {
+  const displayName = name.value.trim()
+  if (!displayName) {
+    error.value = 'Please enter your account name.'
+    return
+  }
+  if (!password.value) {
+    error.value = 'Please enter your password.'
+    return
+  }
+
+  const account = accounts.value.find(item => item.name.toLocaleLowerCase() === displayName.toLocaleLowerCase())
+  if (!account) {
+    error.value = 'No account found with that name.'
+    return
+  }
+
+  try {
+    const hash = await hashPassword(password.value, account.salt)
+    if (hash !== account.passwordHash) {
+      error.value = 'Incorrect password.'
+      return
+    }
+    profile.value = account
+    localStorage.setItem('notion-clone-profile', JSON.stringify(account))
+    localStorage.setItem('notion-clone-session', JSON.stringify({ accountId: account.id }))
+    password.value = ''
+    confirmPassword.value = ''
+    error.value = ''
+  } catch {
+    error.value = 'Could not verify the password in this browser.'
+  }
 }
 
 function logOut() {
   localStorage.removeItem('notion-clone-profile')
+  localStorage.removeItem('notion-clone-session')
   profile.value = null
   name.value = ''
   email.value = ''
+  password.value = ''
+  confirmPassword.value = ''
 }
 
 function selectPage(id) {
@@ -809,8 +911,10 @@ function openHelp() {
 }
 
 function resetWorkspace() {
-  if (!window.confirm('Reset this workspace? Your profile, pages, and trash will be deleted from this browser.')) return
+  if (!window.confirm('Reset this workspace? Accounts, profile, pages, and trash will be deleted from this browser.')) return
   localStorage.removeItem('notion-clone-profile')
+  localStorage.removeItem('notion-clone-session')
+  localStorage.removeItem('notion-clone-accounts')
   localStorage.removeItem('notion-clone-pages')
   localStorage.removeItem('notion-clone-trash')
   localStorage.removeItem('notion-clone-active-page')
@@ -840,8 +944,10 @@ function saveSettings() {
     return
   }
 
-  const updatedProfile = { name: displayName, email: settingsEmail.value.trim() }
+  const updatedProfile = { ...profile.value, name: displayName, email: settingsEmail.value.trim() }
   try {
+    accounts.value = accounts.value.map(account => account.id === profile.value?.id ? updatedProfile : account)
+    localStorage.setItem('notion-clone-accounts', JSON.stringify(accounts.value))
     localStorage.setItem('notion-clone-profile', JSON.stringify(updatedProfile))
     localStorage.setItem('notion-clone-theme', settingsTheme.value)
     applyTheme(settingsTheme.value)
@@ -1434,24 +1540,30 @@ function permanentlyDeletePage(pageId) {
     </a>
 
     <section v-if="!signedIn" class="login-panel" aria-labelledby="login-title">
-      <h1 id="login-title">Log in to your workspace</h1>
+      <h1 id="login-title">{{ authMode === 'login' ? 'Log in to your workspace' : 'Create a local account' }}</h1>
       <p class="subtitle">Your space for notes, plans, and everything in between.</p>
 
-      <form @submit.prevent="logIn">
-        <label for="display-name">Your name</label>
+      <div class="auth-tabs" role="tablist" aria-label="Account mode">
+        <button type="button" role="tab" :aria-selected="authMode === 'login'" :class="{ active: authMode === 'login' }" @click="authMode = 'login'; error = ''">Log in</button>
+        <button type="button" role="tab" :aria-selected="authMode === 'create'" :class="{ active: authMode === 'create' }" @click="authMode = 'create'; error = ''">Create account</button>
+      </div>
+
+      <form @submit.prevent="authMode === 'login' ? logIn() : createAccount()">
+        <label for="display-name">Account name</label>
         <input
           id="display-name"
           v-model="name"
           type="text"
           name="name"
-          autocomplete="name"
+          autocomplete="username"
           placeholder="Aleks"
           required
           autofocus
         />
 
-        <label for="email">Email <span class="optional">Optional</span></label>
+        <label v-if="authMode === 'create'" for="email">Email <span class="optional">Optional</span></label>
         <input
+          v-if="authMode === 'create'"
           id="email"
           v-model="email"
           type="email"
@@ -1460,11 +1572,34 @@ function permanentlyDeletePage(pageId) {
           placeholder="you@example.com"
         />
 
+        <label for="password">Password</label>
+        <input
+          id="password"
+          v-model="password"
+          type="password"
+          name="password"
+          :autocomplete="authMode === 'login' ? 'current-password' : 'new-password'"
+          :placeholder="authMode === 'login' ? 'Enter your password' : 'At least 8 characters'"
+          required
+        />
+
+        <label v-if="authMode === 'create'" for="confirm-password">Confirm password</label>
+        <input
+          v-if="authMode === 'create'"
+          id="confirm-password"
+          v-model="confirmPassword"
+          type="password"
+          name="confirmPassword"
+          autocomplete="new-password"
+          placeholder="Repeat your password"
+          required
+        />
+
         <p v-if="error" class="error-message" role="alert">{{ error }}</p>
-        <button class="continue-button" type="submit">Continue</button>
+        <button class="continue-button" type="submit">{{ authMode === 'login' ? 'Log in' : 'Create account' }}</button>
       </form>
 
-      <p class="privacy-note">Your profile is saved in this browser.</p>
+      <p class="privacy-note">Accounts and passwords are stored only in this browser. Browser-only passwords are not secure against local device access.</p>
     </section>
 
   </main>
