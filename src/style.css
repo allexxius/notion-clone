@@ -628,6 +628,14 @@ select { font: inherit; }
 }
 
 .page-editor .tiptap hr { margin: 1.4em 0; border: 0; border-top: 1px solid #d9d9d6; }
+.callout-block { display: flex; align-items: flex-start; gap: 10px; width: 100%; margin: 10px 0; padding: 14px 12px; border-radius: 5px; }
+.callout-gray { background: #f1f1ef; }
+.callout-blue { background: #e7f3f8; }
+.callout-green { background: #edf3ec; }
+.callout-yellow { background: #fbf3db; }
+.callout-icon { width: 24px; flex: 0 0 auto; font-size: 18px; line-height: 1.5; }
+.callout-content { flex: 1; min-width: 0; }
+.callout-content p { margin: 0; }
 .page-editor .tiptap code { padding: 0.1em 0.3em; border-radius: 3px; background: #f1f1ef; font-family: Consolas, monospace; font-size: 0.9em; }
 .page-editor .tiptap pre { overflow-x: auto; padding: 12px; border-radius: 5px; background: #f7f7f5; }
 .page-editor .tiptap pre code { padding: 0; background: transparent; }

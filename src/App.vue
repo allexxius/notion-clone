@@ -21,7 +21,7 @@ import { TableCell } from '@tiptap/extension-table-cell'
 import { TableHeader } from '@tiptap/extension-table-header'
 import {
   Bold, ChevronLeft, ChevronRight, Code2, Heading1, Heading2, ImagePlus, Italic, Link2, List, ListOrdered, ListTodo, Palette, Table2, Video,
-  Menu, MoreHorizontal, Minus, Quote, Redo2, Search, Share2, Sigma, Strikethrough, Undo2, X, Rows3, Columns3, Trash2, AudioLines, FileText, Globe, Bookmark
+  Menu, MoreHorizontal, Minus, Quote, Redo2, Search, Share2, Sigma, Strikethrough, Undo2, X, Rows3, Columns3, Trash2, AudioLines, FileText, Globe, Bookmark, MessageSquareText
 } from 'lucide-vue-next'
 import Sidebar from './components/Sidebar.vue'
 
@@ -160,6 +160,7 @@ const slashCommands = [
   { id: 'bookmark', label: 'Bookmark', keywords: 'bookmark link card url', icon: Bookmark },
   { id: 'equation', label: 'Equation', keywords: 'equation math latex katex formula', icon: Sigma },
   { id: 'divider', label: 'Divider', keywords: 'divider horizontal rule line', icon: Minus },
+  { id: 'callout', label: 'Callout', keywords: 'callout note highlight alert', icon: MessageSquareText },
   { id: 'blockquote', label: 'Quote', keywords: 'quote callout', icon: Quote },
   { id: 'codeBlock', label: 'Code block', keywords: 'code', icon: Code2 }
 ]
@@ -378,6 +379,37 @@ const EquationBlock = Node.create({
   }
 })
 
+const CalloutBlock = Node.create({
+  name: 'calloutBlock',
+  group: 'block',
+  content: 'inline*',
+  defining: true,
+  addAttributes() {
+    return {
+      icon: { default: '💡' },
+      tone: { default: 'gray' }
+    }
+  },
+  parseHTML() {
+    return [{ tag: 'div[data-callout-block]' }]
+  },
+  renderHTML({ node, HTMLAttributes }) {
+    return ['div', { 'data-callout-block': 'true', class: `callout-block callout-${HTMLAttributes.tone || 'gray'}` },
+      ['span', { class: 'callout-icon', contenteditable: 'false' }, HTMLAttributes.icon || '💡'],
+      ['div', { class: 'callout-content' }, 0]
+    ]
+  },
+  addCommands() {
+    return {
+      setCalloutBlock: attributes => ({ commands }) => commands.insertContent({
+        type: this.name,
+        attrs: attributes,
+        content: [{ type: 'text', text: 'Type something...' }]
+      })
+    }
+  }
+})
+
 const currentPage = computed(() => pages.value.find(page => page.id === activePageId.value) || pages.value[0])
 const pageLink = computed(() => {
   if (!currentPage.value) return ''
@@ -408,6 +440,7 @@ const editor = useEditor({
     WebEmbed,
     BookmarkCard,
     EquationBlock,
+    CalloutBlock,
     DragHandle.configure({
       nested: true,
       render: () => {
@@ -887,6 +920,16 @@ function applyLink() {
   linkOpen.value = false
 }
 
+function setSelectedCalloutIcon(icon) {
+  if (!editor.value?.isActive('calloutBlock')) return
+  editor.value.chain().focus().updateAttributes('calloutBlock', { icon }).run()
+}
+
+function setSelectedCalloutTone(tone) {
+  if (!editor.value?.isActive('calloutBlock')) return
+  editor.value.chain().focus().updateAttributes('calloutBlock', { tone }).run()
+}
+
 function runEditorCommand(command) {
   if (!editor.value) return
   command(editor.value.chain().focus()).run()
@@ -986,6 +1029,7 @@ function applySlashCommand(command) {
     },
     blockquote: () => chain.toggleBlockquote().run(),
     divider: () => chain.setHorizontalRule().run(),
+    callout: () => chain.setCalloutBlock({ icon: '💡', tone: 'gray' }).run(),
     codeBlock: () => chain.toggleCodeBlock().run()
   }
 
@@ -1655,6 +1699,14 @@ function permanentlyDeletePage(pageId) {
             <button type="button" title="Numbered list" aria-label="Numbered list" :class="{ active: editor?.isActive('orderedList') }" @mousedown.prevent @click="runEditorCommand(chain => chain.toggleOrderedList())"><ListOrdered :size="17" /></button>
             <button type="button" title="To-do list" aria-label="To-do list" :class="{ active: editor?.isActive('taskList') }" @mousedown.prevent @click="runEditorCommand(chain => chain.toggleTaskList())"><ListTodo :size="17" /></button>
             <button type="button" title="Divider" aria-label="Divider" @mousedown.prevent @click="runEditorCommand(chain => chain.setHorizontalRule())"><Minus :size="16" /></button>
+            <template v-if="editor?.isActive('calloutBlock')">
+              <span class="toolbar-divider"></span>
+              <button v-for="icon in ['💡', '⚠️', '✅', '📌', '❗']" :key="icon" type="button" :title="`Set callout icon ${icon}`" :aria-label="`Set callout icon ${icon}`" @mousedown.prevent @click="setSelectedCalloutIcon(icon)">{{ icon }}</button>
+              <button type="button" title="Gray callout" aria-label="Gray callout" @mousedown.prevent @click="setSelectedCalloutTone('gray')">Gray</button>
+              <button type="button" title="Blue callout" aria-label="Blue callout" @mousedown.prevent @click="setSelectedCalloutTone('blue')">Blue</button>
+              <button type="button" title="Green callout" aria-label="Green callout" @mousedown.prevent @click="setSelectedCalloutTone('green')">Green</button>
+              <button type="button" title="Yellow callout" aria-label="Yellow callout" @mousedown.prevent @click="setSelectedCalloutTone('yellow')">Yellow</button>
+            </template>
             <button type="button" title="Quote" aria-label="Quote" :class="{ active: editor?.isActive('blockquote') }" @mousedown.prevent @click="runEditorCommand(chain => chain.toggleBlockquote())"><Quote :size="16" /></button>
             <div class="image-control">
               <button type="button" title="Add image" aria-label="Add image" @mousedown.prevent @click="openImagePicker"><ImagePlus :size="16" /></button>
