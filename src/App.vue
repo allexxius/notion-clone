@@ -96,6 +96,10 @@ const equationText = ref('E = mc^2')
 const equationEditingPos = ref(null)
 const fileError = ref('')
 const pageIcons = ['👋', '📄', '📚', '🎯', '💡', '✅', '🌱', '🚀', '⭐', '📝', '🎨', '🧠']
+
+function workspaceKey(baseKey) {
+  return profile.value?.id ? `${baseKey}-${profile.value.id}` : baseKey
+}
 const pageCovers = [
   { id: 'mist', label: 'Soft mist', className: 'cover-mist' },
   { id: 'peach', label: 'Warm peach', className: 'cover-peach' },
@@ -513,7 +517,10 @@ onMounted(() => {
     try {
       const session = JSON.parse(savedSession)
       profile.value = accounts.value.find(account => account.id === session.accountId) || null
-      if (profile.value) localStorage.setItem('notion-clone-profile', JSON.stringify(profile.value))
+      if (profile.value) {
+        loadAccountWorkspace(profile.value)
+        localStorage.setItem('notion-clone-profile', JSON.stringify(profile.value))
+      }
     } catch {
       localStorage.removeItem('notion-clone-session')
     }
@@ -525,7 +532,7 @@ onMounted(() => {
     if (settingsTheme.value === 'system') applyTheme('system')
   }
   themeMedia.addEventListener?.('change', themeMediaHandler)
-  const savedPages = localStorage.getItem('notion-clone-pages')
+  const savedPages = localStorage.getItem(workspaceKey('notion-clone-pages'))
   if (savedPages) {
     try {
       const parsedPages = JSON.parse(savedPages)
@@ -533,22 +540,22 @@ onMounted(() => {
         pages.value = parsedPages.map(normalizePage)
       }
     } catch {
-      localStorage.removeItem('notion-clone-pages')
+      localStorage.removeItem(workspaceKey('notion-clone-pages'))
     }
   }
   if (!pages.value.length) pages.value = starterPages.map(normalizePage)
 
-  const savedTrash = localStorage.getItem('notion-clone-trash')
+  const savedTrash = localStorage.getItem(workspaceKey('notion-clone-trash'))
   if (savedTrash) {
     try {
       const parsedTrash = JSON.parse(savedTrash)
       if (Array.isArray(parsedTrash)) trashedPages.value = parsedTrash.map(normalizePage)
     } catch {
-      localStorage.removeItem('notion-clone-trash')
+      localStorage.removeItem(workspaceKey('notion-clone-trash'))
     }
   }
 
-  const savedActivePage = Number(localStorage.getItem('notion-clone-active-page'))
+  const savedActivePage = Number(localStorage.getItem(workspaceKey('notion-clone-active-page')))
   const linkedPageId = Number(new URLSearchParams(window.location.hash.slice(1)).get('page'))
   const requestedPageId = pages.value.some(page => page.id === linkedPageId) ? linkedPageId : savedActivePage
   if (pages.value.some(page => page.id === requestedPageId)) activePageId.value = requestedPageId
@@ -569,10 +576,10 @@ onBeforeUnmount(() => {
 
 watch(pages, schedulePageSave, { deep: true })
 watch(trashedPages, value => {
-  localStorage.setItem('notion-clone-trash', JSON.stringify(value))
+  localStorage.setItem(workspaceKey('notion-clone-trash'), JSON.stringify(value))
 }, { deep: true })
 watch(activePageId, value => {
-  localStorage.setItem('notion-clone-active-page', String(value))
+  localStorage.setItem(workspaceKey('notion-clone-active-page'), String(value))
   const url = new URL(window.location.href)
   url.hash = `page=${value}`
   window.history.replaceState(null, '', url)
@@ -583,6 +590,53 @@ const saveStatusText = computed(() => {
   if (saveState.value === 'error') return "Couldn't save"
   return 'Saved'
 })
+
+function loadAccountWorkspace(account) {
+  profile.value = account
+  if (!localStorage.getItem(workspaceKey('notion-clone-pages')) && !localStorage.getItem('notion-clone-legacy-migrated')) {
+    const legacyPages = localStorage.getItem('notion-clone-pages')
+    const legacyTrash = localStorage.getItem('notion-clone-trash')
+    const legacyActive = localStorage.getItem('notion-clone-active-page')
+    if (legacyPages) localStorage.setItem(workspaceKey('notion-clone-pages'), legacyPages)
+    if (legacyTrash) localStorage.setItem(workspaceKey('notion-clone-trash'), legacyTrash)
+    if (legacyActive) localStorage.setItem(workspaceKey('notion-clone-active-page'), legacyActive)
+    if (legacyPages || legacyTrash || legacyActive) {
+      localStorage.setItem('notion-clone-legacy-migrated', 'true')
+      localStorage.removeItem('notion-clone-pages')
+      localStorage.removeItem('notion-clone-trash')
+      localStorage.removeItem('notion-clone-active-page')
+    }
+  }
+  pages.value = []
+  trashedPages.value = []
+
+  const savedPages = localStorage.getItem(workspaceKey('notion-clone-pages'))
+  if (savedPages) {
+    try {
+      const parsedPages = JSON.parse(savedPages)
+      if (Array.isArray(parsedPages)) pages.value = parsedPages.map(normalizePage)
+    } catch {
+      localStorage.removeItem(workspaceKey('notion-clone-pages'))
+    }
+  }
+
+  if (!pages.value.length) pages.value = starterPages.map(normalizePage)
+
+  const savedTrash = localStorage.getItem(workspaceKey('notion-clone-trash'))
+  if (savedTrash) {
+    try {
+      const parsedTrash = JSON.parse(savedTrash)
+      if (Array.isArray(parsedTrash)) trashedPages.value = parsedTrash.map(normalizePage)
+    } catch {
+      localStorage.removeItem(workspaceKey('notion-clone-trash'))
+    }
+  }
+
+  const savedActivePage = Number(localStorage.getItem(workspaceKey('notion-clone-active-page')))
+  activePageId.value = pages.value.some(page => page.id === savedActivePage) ? savedActivePage : pages.value[0].id
+  lastSavedPages = JSON.stringify(pages.value)
+  viewMode.value = 'page'
+}
 
 function normalizePage(page) {
   const content = typeof page.content === 'string' ? page.content : ''
@@ -621,7 +675,7 @@ function persistPages() {
   }
 
   try {
-    localStorage.setItem('notion-clone-pages', serializedPages)
+    localStorage.setItem(workspaceKey('notion-clone-pages'), serializedPages)
     lastSavedPages = serializedPages
     saveState.value = 'saved'
   } catch {
@@ -660,7 +714,7 @@ function scrollToHeading(item) {
 }
 
 function historyStorageKey(pageId) {
-  return `notion-clone-history-${pageId}`
+  return workspaceKey(`notion-clone-history-${pageId}`)
 }
 
 function loadPageHistory(pageId) {
@@ -795,7 +849,7 @@ async function createAccount() {
     }
     accounts.value.push(account)
     localStorage.setItem('notion-clone-accounts', JSON.stringify(accounts.value))
-    profile.value = account
+    loadAccountWorkspace(account)
     localStorage.setItem('notion-clone-profile', JSON.stringify(account))
     localStorage.setItem('notion-clone-session', JSON.stringify({ accountId: account.id }))
     password.value = ''
@@ -829,7 +883,7 @@ async function logIn() {
       error.value = 'Incorrect password.'
       return
     }
-    profile.value = account
+    loadAccountWorkspace(account)
     localStorage.setItem('notion-clone-profile', JSON.stringify(account))
     localStorage.setItem('notion-clone-session', JSON.stringify({ accountId: account.id }))
     password.value = ''
@@ -844,6 +898,10 @@ function logOut() {
   localStorage.removeItem('notion-clone-profile')
   localStorage.removeItem('notion-clone-session')
   profile.value = null
+  pages.value = []
+  trashedPages.value = []
+  activePageId.value = 1
+  viewMode.value = 'page'
   name.value = ''
   email.value = ''
   password.value = ''
@@ -915,10 +973,11 @@ function resetWorkspace() {
   localStorage.removeItem('notion-clone-profile')
   localStorage.removeItem('notion-clone-session')
   localStorage.removeItem('notion-clone-accounts')
-  localStorage.removeItem('notion-clone-pages')
-  localStorage.removeItem('notion-clone-trash')
-  localStorage.removeItem('notion-clone-active-page')
+  localStorage.removeItem(workspaceKey('notion-clone-pages'))
+  localStorage.removeItem(workspaceKey('notion-clone-trash'))
+  localStorage.removeItem(workspaceKey('notion-clone-active-page'))
   localStorage.removeItem('notion-clone-theme')
+  localStorage.removeItem('notion-clone-legacy-migrated')
   window.location.hash = ''
   window.location.reload()
 }
