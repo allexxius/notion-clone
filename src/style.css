@@ -627,7 +627,7 @@ select { font: inherit; }
   color: #5f5e5a;
 }
 
-.page-editor .tiptap hr { margin: 1.2em 0; border: 0; border-top: 1px solid #e3e2de; }
+.page-editor .tiptap hr { margin: 1.4em 0; border: 0; border-top: 1px solid #d9d9d6; }
 .page-editor .tiptap code { padding: 0.1em 0.3em; border-radius: 3px; background: #f1f1ef; font-family: Consolas, monospace; font-size: 0.9em; }
 .page-editor .tiptap pre { overflow-x: auto; padding: 12px; border-radius: 5px; background: #f7f7f5; }
 .page-editor .tiptap pre code { padding: 0; background: transparent; }

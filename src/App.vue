@@ -21,7 +21,7 @@ import { TableCell } from '@tiptap/extension-table-cell'
 import { TableHeader } from '@tiptap/extension-table-header'
 import {
   Bold, ChevronLeft, ChevronRight, Code2, Heading1, Heading2, ImagePlus, Italic, Link2, List, ListOrdered, ListTodo, Palette, Table2, Video,
-  Menu, MoreHorizontal, Quote, Redo2, Search, Share2, Sigma, Strikethrough, Undo2, X, Rows3, Columns3, Trash2, AudioLines, FileText, Globe, Bookmark
+  Menu, MoreHorizontal, Minus, Quote, Redo2, Search, Share2, Sigma, Strikethrough, Undo2, X, Rows3, Columns3, Trash2, AudioLines, FileText, Globe, Bookmark
 } from 'lucide-vue-next'
 import Sidebar from './components/Sidebar.vue'
 
@@ -159,6 +159,7 @@ const slashCommands = [
   { id: 'embed', label: 'Embed', keywords: 'embed web page website iframe', icon: Globe },
   { id: 'bookmark', label: 'Bookmark', keywords: 'bookmark link card url', icon: Bookmark },
   { id: 'equation', label: 'Equation', keywords: 'equation math latex katex formula', icon: Sigma },
+  { id: 'divider', label: 'Divider', keywords: 'divider horizontal rule line', icon: Minus },
   { id: 'blockquote', label: 'Quote', keywords: 'quote callout', icon: Quote },
   { id: 'codeBlock', label: 'Code block', keywords: 'code', icon: Code2 }
 ]
@@ -984,6 +985,7 @@ function applySlashCommand(command) {
       nextTick(() => document.querySelector('.image-url-input')?.focus())
     },
     blockquote: () => chain.toggleBlockquote().run(),
+    divider: () => chain.setHorizontalRule().run(),
     codeBlock: () => chain.toggleCodeBlock().run()
   }
 
@@ -1652,6 +1654,7 @@ function permanentlyDeletePage(pageId) {
             <button type="button" title="Bulleted list" aria-label="Bulleted list" :class="{ active: editor?.isActive('bulletList') }" @mousedown.prevent @click="runEditorCommand(chain => chain.toggleBulletList())"><List :size="17" /></button>
             <button type="button" title="Numbered list" aria-label="Numbered list" :class="{ active: editor?.isActive('orderedList') }" @mousedown.prevent @click="runEditorCommand(chain => chain.toggleOrderedList())"><ListOrdered :size="17" /></button>
             <button type="button" title="To-do list" aria-label="To-do list" :class="{ active: editor?.isActive('taskList') }" @mousedown.prevent @click="runEditorCommand(chain => chain.toggleTaskList())"><ListTodo :size="17" /></button>
+            <button type="button" title="Divider" aria-label="Divider" @mousedown.prevent @click="runEditorCommand(chain => chain.setHorizontalRule())"><Minus :size="16" /></button>
             <button type="button" title="Quote" aria-label="Quote" :class="{ active: editor?.isActive('blockquote') }" @mousedown.prevent @click="runEditorCommand(chain => chain.toggleBlockquote())"><Quote :size="16" /></button>
             <div class="image-control">
               <button type="button" title="Add image" aria-label="Add image" @mousedown.prevent @click="openImagePicker"><ImagePlus :size="16" /></button>
