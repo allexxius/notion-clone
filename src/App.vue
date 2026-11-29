@@ -24,6 +24,19 @@ import {
   Menu, MoreHorizontal, Minus, Quote, Redo2, Search, Share2, Sigma, Strikethrough, Undo2, X, Rows3, Columns3, Trash2, AudioLines, FileText, Globe, Bookmark, MessageSquareText
 } from 'lucide-vue-next'
 import Sidebar from './components/Sidebar.vue'
+import { hashPassword, newSalt } from './utils/accountAuth.js'
+import AuthScreen from './components/AuthScreen.vue'
+import HomeView from './components/HomeView.vue'
+import UtilityView from './components/UtilityView.vue'
+import SearchDialog from './components/SearchDialog.vue'
+import SettingsDialog from './components/SettingsDialog.vue'
+import ShareDialog from './components/ShareDialog.vue'
+import HistoryDialog from './components/HistoryDialog.vue'
+import TrashDialog from './components/TrashDialog.vue'
+import HelpDialog from './components/HelpDialog.vue'
+import { starterPages } from './data/starterPages.js'
+import { pageIcons, pageCovers } from './data/pageOptions.js'
+import { applyTheme } from './composables/useTheme.js'
 
 const name = ref('')
 const email = ref('')
@@ -95,27 +108,11 @@ const equationOpen = ref(false)
 const equationText = ref('E = mc^2')
 const equationEditingPos = ref(null)
 const fileError = ref('')
-const pageIcons = ['👋', '📄', '📚', '🎯', '💡', '✅', '🌱', '🚀', '⭐', '📝', '🎨', '🧠']
-
 function workspaceKey(baseKey) {
   return profile.value?.id ? `${baseKey}-${profile.value.id}` : baseKey
 }
-const pageCovers = [
-  { id: 'mist', label: 'Soft mist', className: 'cover-mist' },
-  { id: 'peach', label: 'Warm peach', className: 'cover-peach' },
-  { id: 'meadow', label: 'Green meadow', className: 'cover-meadow' },
-  { id: 'sky', label: 'Clear sky', className: 'cover-sky' },
-  { id: 'lavender', label: 'Lavender', className: 'cover-lavender' },
-  { id: 'sand', label: 'Warm sand', className: 'cover-sand' }
-]
 let saveTimer = null
 let lastSavedPages = ''
-
-const starterPages = [
-  { id: 1, title: 'Getting Started', icon: '👋', favorite: true, content: '', searchText: '', cover: '', status: 'Not started', dueDate: '' },
-  { id: 2, title: 'My Projects', icon: '📁', favorite: false, content: '', searchText: '', cover: '', status: 'In progress', dueDate: '' },
-  { id: 3, title: 'Personal Notes', icon: '📝', favorite: false, content: '', searchText: '', cover: '', status: 'Done', dueDate: '' }
-]
 
 const inboxItems = computed(() => [...pages.value]
   .sort((a, b) => (b.updatedAt || b.id) - (a.updatedAt || a.id))
@@ -796,33 +793,9 @@ function escapeHtml(text) {
   })[character])
 }
 
-function bytesToBase64(bytes) {
-  return btoa(String.fromCharCode(...new Uint8Array(bytes)))
-}
-
-function base64ToBytes(value) {
-  const binary = atob(value)
-  return Uint8Array.from(binary, character => character.charCodeAt(0))
-}
-
-async function hashPassword(passwordValue, saltValue) {
-  const encoder = new TextEncoder()
-  const key = await crypto.subtle.importKey('raw', encoder.encode(passwordValue), 'PBKDF2', false, ['deriveBits'])
-  const derived = await crypto.subtle.deriveBits(
-    { name: 'PBKDF2', salt: base64ToBytes(saltValue), iterations: 150000, hash: 'SHA-256' },
-    key,
-    256
-  )
-  return bytesToBase64(derived)
-}
-
-function newSalt() {
-  return bytesToBase64(crypto.getRandomValues(new Uint8Array(16)))
-}
-
-async function createAccount() {
-  const displayName = name.value.trim()
-  const displayEmail = email.value.trim()
+async function createAccount(payload) {
+  const displayName = payload.name.trim()
+  const displayEmail = payload.email.trim()
   if (!displayName) {
     error.value = 'Please enter your name.'
     return
@@ -831,11 +804,11 @@ async function createAccount() {
     error.value = 'That account name is already in use.'
     return
   }
-  if (password.value.length < 8) {
+  if (payload.password.length < 8) {
     error.value = 'Password must be at least 8 characters.'
     return
   }
-  if (password.value !== confirmPassword.value) {
+  if (payload.password !== payload.confirmPassword) {
     error.value = 'Passwords do not match.'
     return
   }
@@ -847,7 +820,7 @@ async function createAccount() {
       name: displayName,
       email: displayEmail,
       salt,
-      passwordHash: await hashPassword(password.value, salt)
+      passwordHash: await hashPassword(payload.password, salt)
     }
     accounts.value.push(account)
     localStorage.setItem('notion-clone-accounts', JSON.stringify(accounts.value))
@@ -862,13 +835,13 @@ async function createAccount() {
   }
 }
 
-async function logIn() {
-  const displayName = name.value.trim()
+async function logIn(payload) {
+  const displayName = payload.name.trim()
   if (!displayName) {
     error.value = 'Please enter your account name.'
     return
   }
-  if (!password.value) {
+  if (!payload.password) {
     error.value = 'Please enter your password.'
     return
   }
@@ -880,7 +853,7 @@ async function logIn() {
   }
 
   try {
-    const hash = await hashPassword(password.value, account.salt)
+    const hash = await hashPassword(payload.password, account.salt)
     if (hash !== account.passwordHash) {
       error.value = 'Incorrect password.'
       return
@@ -984,18 +957,19 @@ function resetWorkspace() {
   window.location.reload()
 }
 
-function applyTheme(theme) {
-  const preference = ['light', 'dark', 'system'].includes(theme) ? theme : 'system'
-  const systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches
-  document.documentElement.dataset.theme = preference === 'system' ? (systemDark ? 'dark' : 'light') : preference
-}
-
 function openSettings() {
   settingsName.value = profile.value?.name || ''
   settingsEmail.value = profile.value?.email || ''
   settingsTheme.value = localStorage.getItem('notion-clone-theme') || 'system'
   settingsError.value = ''
   settingsOpen.value = true
+}
+
+function saveSettingsFromDialog(payload) {
+  settingsName.value = payload.name
+  settingsEmail.value = payload.email
+  settingsTheme.value = payload.theme
+  saveSettings()
 }
 
 function saveSettings() {
@@ -1594,76 +1568,12 @@ function permanentlyDeletePage(pageId) {
 </script>
 
 <template>
-  <main v-if="!signedIn" class="login-screen">
-    <a class="brand" href="#" aria-label="Notion home">
-      <span class="brand-mark" aria-hidden="true">N</span>
-      <span>Notion</span>
-    </a>
-
-    <section v-if="!signedIn" class="login-panel" aria-labelledby="login-title">
-      <h1 id="login-title">{{ authMode === 'login' ? 'Log in to your workspace' : 'Create a local account' }}</h1>
-      <p class="subtitle">Your space for notes, plans, and everything in between.</p>
-
-      <div class="auth-tabs" role="tablist" aria-label="Account mode">
-        <button type="button" role="tab" :aria-selected="authMode === 'login'" :class="{ active: authMode === 'login' }" @click="authMode = 'login'; error = ''">Log in</button>
-        <button type="button" role="tab" :aria-selected="authMode === 'create'" :class="{ active: authMode === 'create' }" @click="authMode = 'create'; error = ''">Create account</button>
-      </div>
-
-      <form @submit.prevent="authMode === 'login' ? logIn() : createAccount()">
-        <label for="display-name">Account name</label>
-        <input
-          id="display-name"
-          v-model="name"
-          type="text"
-          name="name"
-          autocomplete="username"
-          placeholder="Aleks"
-          required
-          autofocus
-        />
-
-        <label v-if="authMode === 'create'" for="email">Email <span class="optional">Optional</span></label>
-        <input
-          v-if="authMode === 'create'"
-          id="email"
-          v-model="email"
-          type="email"
-          name="email"
-          autocomplete="email"
-          placeholder="you@example.com"
-        />
-
-        <label for="password">Password</label>
-        <input
-          id="password"
-          v-model="password"
-          type="password"
-          name="password"
-          :autocomplete="authMode === 'login' ? 'current-password' : 'new-password'"
-          :placeholder="authMode === 'login' ? 'Enter your password' : 'At least 8 characters'"
-          required
-        />
-
-        <label v-if="authMode === 'create'" for="confirm-password">Confirm password</label>
-        <input
-          v-if="authMode === 'create'"
-          id="confirm-password"
-          v-model="confirmPassword"
-          type="password"
-          name="confirmPassword"
-          autocomplete="new-password"
-          placeholder="Repeat your password"
-          required
-        />
-
-        <p v-if="error" class="error-message" role="alert">{{ error }}</p>
-        <button class="continue-button" type="submit">{{ authMode === 'login' ? 'Log in' : 'Create account' }}</button>
-      </form>
-
-      <p class="privacy-note">Accounts and passwords are stored only in this browser. Browser-only passwords are not secure against local device access.</p>
-    </section>
-
-  </main>
+  <AuthScreen
+    v-if="!signedIn"
+    :error="error"
+    @login="logIn"
+    @create="createAccount"
+  />
 
   <div v-else class="app-layout" :class="{ 'sidebar-closed': !sidebarOpen }">
     <Sidebar
@@ -1722,80 +1632,28 @@ function permanentlyDeletePage(pageId) {
         </div>
       </header>
 
-      <div v-if="viewMode === 'home'" class="home-container">
-        <section class="home-view">
-          <p class="home-eyebrow">Workspace</p>
-          <h1>Home</h1>
-          <button type="button" class="home-new-page" @click="createPage"><span>+</span> New page</button>
+      <HomeView
+        v-if="viewMode === 'home'"
+        :pages="pages"
+        @create-page="createPage"
+        @select-page="selectPage"
+      />
 
-          <section class="home-section">
-            <h2>Favorites</h2>
-            <div class="home-grid">
-              <button v-for="page in pages.filter(item => item.favorite)" :key="page.id" type="button" class="home-page-card" @click="selectPage(page.id)">
-                <span class="home-card-icon">{{ page.icon || '📄' }}</span>
-                <strong>{{ page.title || 'Untitled' }}</strong>
-              </button>
-              <p v-if="!pages.some(item => item.favorite)" class="home-empty">No favorite pages yet.</p>
-            </div>
-          </section>
+      <UtilityView
+        v-else-if="viewMode === 'inbox'"
+        mode="inbox"
+        :inbox-items="inboxItems"
+        @select-page="selectPage"
+      />
 
-          <section class="home-section">
-            <h2>Recent pages</h2>
-            <div class="home-grid">
-              <button v-for="page in pages" :key="page.id" type="button" class="home-page-card" @click="selectPage(page.id)">
-                <span class="home-card-icon">{{ page.icon || '📄' }}</span>
-                <strong>{{ page.title || 'Untitled' }}</strong>
-              </button>
-            </div>
-          </section>
-        </section>
-      </div>
-
-      <div v-else-if="viewMode === 'inbox'" class="utility-container">
-        <section class="utility-view">
-          <p class="home-eyebrow">Workspace</p>
-          <h1>Inbox</h1>
-          <p class="utility-subtitle">Recent changes in your workspace</p>
-          <div class="inbox-list">
-            <button v-for="page in inboxItems" :key="page.id" type="button" class="inbox-row" @click="selectPage(page.id)">
-              <span class="inbox-icon">{{ page.icon || '📄' }}</span>
-              <span class="inbox-copy">
-                <strong>{{ page.title || 'Untitled' }}</strong>
-                <small>Updated {{ new Date(page.updatedAt).toLocaleString() }}</small>
-              </span>
-              <ChevronRight :size="15" />
-            </button>
-            <p v-if="!inboxItems.length" class="home-empty">No recent activity.</p>
-          </div>
-        </section>
-      </div>
-
-      <div v-else-if="viewMode === 'calendar'" class="utility-container">
-        <section class="utility-view calendar-view">
-          <p class="home-eyebrow">Workspace</p>
-          <header class="calendar-header">
-            <h1>{{ calendarLabel }}</h1>
-            <div class="calendar-controls">
-              <button type="button" aria-label="Previous month" @click="moveCalendarMonth(-1)"><ChevronLeft :size="16" /></button>
-              <button type="button" aria-label="Next month" @click="moveCalendarMonth(1)"><ChevronRight :size="16" /></button>
-            </div>
-          </header>
-          <div class="calendar-weekdays"><span v-for="day in ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']" :key="day">{{ day }}</span></div>
-          <div class="calendar-grid">
-            <button
-              v-for="day in calendarDays"
-              :key="day.date.toISOString()"
-              type="button"
-              class="calendar-day"
-              :class="{ 'outside-month': !day.inMonth }"
-              @click="day.pages.length === 1 && selectPage(day.pages[0].id)"
-            >
-              <span class="calendar-date">{{ day.date.getDate() }}</span>
-              <span v-for="page in day.pages.slice(0, 2)" :key="page.id" class="calendar-page" @click.stop="selectPage(page.id)">{{ page.icon }} {{ page.title }}</span>
-            </button>
-          </div>
-        </section>
-      </div>
+      <UtilityView
+        v-else-if="viewMode === 'calendar'"
+        mode="calendar"
+        :calendar-days="calendarDays"
+        :calendar-label="calendarLabel"
+        @select-page="selectPage"
+        @move-calendar-month="moveCalendarMonth"
+      />
 
       <div v-else-if="currentPage" class="page-container" :class="{ 'with-outline': outlineOpen }">
         <aside v-if="outlineOpen && outlineItems.length" class="page-outline">
@@ -2011,154 +1869,49 @@ function permanentlyDeletePage(pageId) {
       </div>
     </main>
 
-    <div v-if="searchOpen" class="search-backdrop" @click.self="searchOpen = false">
-      <section class="search-dialog" role="dialog" aria-modal="true" aria-label="Search workspace">
-        <div class="search-field">
-          <Search :size="19" aria-hidden="true" />
-          <input
-            ref="searchInput"
-            v-model="searchQuery"
-            type="search"
-            :placeholder="`Search ${profile.name}'s workspace`"
-            aria-label="Search pages"
-          />
-          <button type="button" class="search-close" aria-label="Close search" @click="searchOpen = false">
-            <X :size="17" />
-          </button>
-        </div>
+    <SearchDialog
+      :open="searchOpen"
+      :profile="profile"
+      :pages="pages"
+      @close="searchOpen = false"
+      @select-page="selectPage"
+    />
 
-        <div class="search-result-list">
-          <p class="search-section-label">Pages</p>
-          <button
-            v-for="page in searchResults"
-            :key="page.id"
-            type="button"
-            class="search-result"
-            @click="selectPage(page.id)"
-          >
-            <span class="search-result-icon">{{ page.icon || '📄' }}</span>
-            <span class="search-result-copy">
-              <strong>{{ page.title || 'Untitled' }}</strong>
-              <small>{{ page.content || 'No additional text' }}</small>
-            </span>
-          </button>
-          <p v-if="!searchResults.length" class="search-empty">No matching pages</p>
-        </div>
-      </section>
-    </div>
+    <HistoryDialog
+      :open="historyOpen"
+      :snapshots="historyItems"
+      @close="historyOpen = false"
+      @restore="restorePageHistory"
+    />
 
-    <div v-if="historyOpen" class="share-backdrop" @click.self="historyOpen = false">
-      <section class="share-dialog history-dialog" role="dialog" aria-modal="true" aria-labelledby="history-heading">
-        <header class="share-dialog-header">
-          <h2 id="history-heading">Page history</h2>
-          <button type="button" aria-label="Close history" @click="historyOpen = false"><X :size="17" /></button>
-        </header>
-        <p v-if="!historyItems.length" class="history-empty">No saved versions yet. Edit the page and wait briefly for a snapshot.</p>
-        <div v-else class="history-layout">
-          <div class="history-list">
-            <button v-for="snapshot in historyItems" :key="snapshot.id" type="button" :class="{ active: historyPreview?.id === snapshot.id }" @click="historyPreview = snapshot">
-              <strong>{{ snapshot.title || 'Untitled' }}</strong>
-              <small>{{ new Date(snapshot.savedAt).toLocaleString() }}</small>
-            </button>
-          </div>
-          <div class="history-preview">
-            <template v-if="historyPreview">
-              <h3>{{ historyPreview.title || 'Untitled' }}</h3>
-              <div v-html="historyPreview.content"></div>
-              <button type="button" class="history-restore" @click="restorePageHistory(historyPreview)">Restore this version</button>
-            </template>
-            <p v-else>Select a version to preview it.</p>
-          </div>
-        </div>
-      </section>
-    </div>
+    <TrashDialog
+      :open="trashOpen"
+      :pages="trashedPages"
+      @close="trashOpen = false"
+      @restore="restorePage"
+      @delete-forever="permanentlyDeletePage"
+    />
 
-    <div v-if="trashOpen" class="share-backdrop" @click.self="trashOpen = false">
-      <section class="share-dialog trash-dialog" role="dialog" aria-modal="true" aria-labelledby="trash-heading">
-        <header class="share-dialog-header">
-          <h2 id="trash-heading">Trash</h2>
-          <button type="button" aria-label="Close trash" @click="trashOpen = false"><X :size="17" /></button>
-        </header>
-        <p v-if="!trashedPages.length" class="trash-empty">Trash is empty.</p>
-        <div v-else class="trash-list">
-          <article v-for="page in trashedPages" :key="page.id" class="trash-row">
-            <span class="trash-page-icon">{{ page.icon || '📄' }}</span>
-            <div class="trash-page-name">
-              <strong>{{ page.title || 'Untitled' }}</strong>
-              <small>Deleted {{ new Date(page.deletedAt).toLocaleDateString() }}</small>
-            </div>
-            <button type="button" class="trash-restore" @click="restorePage(page.id)">Restore</button>
-            <button type="button" class="trash-delete" aria-label="Permanently delete page" @click="permanentlyDeletePage(page.id)">Delete</button>
-          </article>
-        </div>
-      </section>
-    </div>
+    <ShareDialog
+      :open="shareOpen"
+      :page="currentPage"
+      @close="shareOpen = false"
+    />
 
-    <div v-if="shareOpen" class="share-backdrop" @click.self="shareOpen = false">
-      <section class="share-dialog" role="dialog" aria-modal="true" aria-labelledby="share-heading">
-        <header class="share-dialog-header">
-          <h2 id="share-heading">Share “{{ currentPage?.title || 'Untitled' }}”</h2>
-          <button type="button" aria-label="Close share dialog" @click="shareOpen = false"><X :size="17" /></button>
-        </header>
-        <p class="share-notice">This workspace is saved in this browser. The link opens this page here, but it does not share or sync your content to other devices.</p>
-        <label class="share-link-label" for="page-link">Page link</label>
-        <div class="share-link-row">
-          <input id="page-link" ref="shareLinkInput" :value="pageLink" readonly />
-          <button type="button" @click="copyPageLink">{{ shareCopied ? 'Copied' : 'Copy link' }}</button>
-        </div>
-        <p v-if="shareMessage" class="share-message" aria-live="polite">{{ shareMessage }}</p>
-      </section>
-    </div>
+    <HelpDialog
+      :open="helpOpen"
+      @close="helpOpen = false"
+      @reset="resetWorkspace"
+    />
 
-    <div v-if="helpOpen" class="share-backdrop" @click.self="helpOpen = false">
-      <section class="share-dialog help-dialog" role="dialog" aria-modal="true" aria-labelledby="help-heading">
-        <header class="share-dialog-header">
-          <h2 id="help-heading">Help & support</h2>
-          <button type="button" aria-label="Close help" @click="helpOpen = false"><X :size="17" /></button>
-        </header>
-        <div class="help-section">
-          <h3>Keyboard shortcuts</h3>
-          <div class="shortcut-row"><span>Search workspace</span><kbd>Ctrl K</kbd></div>
-          <div class="shortcut-row"><span>Move page up or down</span><kbd>Alt ↑ / ↓</kbd></div>
-          <div class="shortcut-row"><span>Close a dialog</span><kbd>Esc</kbd></div>
-        </div>
-        <div class="help-section">
-          <h3>Writing tips</h3>
-          <p>Type <kbd>/</kbd> in a paragraph to insert a heading, list, quote, or code block.</p>
-          <p>Use the formatting toolbar for bold, italic, lists, undo, and redo.</p>
-        </div>
-        <div class="help-reset">
-          <button type="button" class="trash-delete" @click="resetWorkspace">Reset local workspace</button>
-        </div>
-      </section>
-    </div>
+    <SettingsDialog
+      :open="settingsOpen"
+      :profile="profile"
+      :theme="settingsTheme"
+      @close="settingsOpen = false"
+      @save="saveSettingsFromDialog"
+    />
 
-    <div v-if="settingsOpen" class="share-backdrop" @click.self="settingsOpen = false">
-      <section class="share-dialog settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settings-heading">
-        <header class="share-dialog-header">
-          <h2 id="settings-heading">Profile settings</h2>
-          <button type="button" aria-label="Close settings" @click="settingsOpen = false"><X :size="17" /></button>
-        </header>
-        <p class="share-notice">Update the name and email shown in your local workspace.</p>
-        <form class="settings-form" @submit.prevent="saveSettings">
-          <label for="settings-name">Name</label>
-          <input id="settings-name" v-model="settingsName" required autocomplete="name" />
-          <label for="settings-email">Email <span class="optional">Optional</span></label>
-          <input id="settings-email" v-model="settingsEmail" type="email" autocomplete="email" />
-          <label for="settings-theme">Appearance</label>
-          <select id="settings-theme" v-model="settingsTheme">
-            <option value="light">Light</option>
-            <option value="dark">Dark</option>
-            <option value="system">System</option>
-          </select>
-          <p v-if="settingsError" class="error-message" role="alert">{{ settingsError }}</p>
-          <div class="settings-actions">
-            <button type="button" class="settings-cancel" @click="settingsOpen = false">Cancel</button>
-            <button type="submit" class="settings-save">Save changes</button>
-          </div>
-        </form>
-      </section>
-    </div>
   </div>
 </template>
 
