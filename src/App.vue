@@ -10,7 +10,6 @@ import Placeholder from '@tiptap/extension-placeholder'
 import DragHandle from '@tiptap/extension-drag-handle'
 import TaskList from '@tiptap/extension-task-list'
 import TaskItem from '@tiptap/extension-task-item'
-import Link from '@tiptap/extension-link'
 import { TextStyle } from '@tiptap/extension-text-style'
 import { Color } from '@tiptap/extension-color'
 import Highlight from '@tiptap/extension-highlight'
@@ -430,7 +429,6 @@ const editor = useEditor({
     Placeholder.configure({ placeholder: 'Start writing...' }),
     TaskList,
     TaskItem.configure({ nested: true }),
-    Link.configure({ openOnClick: false, autolink: true, linkOnPaste: true }),
     TextStyle,
     Color,
     Highlight.configure({ multicolor: true }),
@@ -969,18 +967,42 @@ function saveSettingsFromDialog(payload) {
   settingsName.value = payload.name
   settingsEmail.value = payload.email
   settingsTheme.value = payload.theme
-  saveSettings()
+  saveSettings(payload)
 }
 
-function saveSettings() {
+async function saveSettings(payload = {}) {
   const displayName = settingsName.value.trim()
   if (!displayName) {
     settingsError.value = 'Enter a name to continue.'
     return
   }
 
+  const wantsPasswordChange = payload.currentPassword || payload.newPassword || payload.confirmPassword
   const updatedProfile = { ...profile.value, name: displayName, email: settingsEmail.value.trim() }
   try {
+    if (wantsPasswordChange) {
+      if (!payload.currentPassword || !payload.newPassword || !payload.confirmPassword) {
+        settingsError.value = 'Complete all password fields to change your password.'
+        return
+      }
+      if (payload.newPassword.length < 8) {
+        settingsError.value = 'New password must be at least 8 characters.'
+        return
+      }
+      if (payload.newPassword !== payload.confirmPassword) {
+        settingsError.value = 'New passwords do not match.'
+        return
+      }
+      const currentHash = await hashPassword(payload.currentPassword, profile.value.salt)
+      if (currentHash !== profile.value.passwordHash) {
+        settingsError.value = 'Current password is incorrect.'
+        return
+      }
+      const salt = newSalt()
+      updatedProfile.salt = salt
+      updatedProfile.passwordHash = await hashPassword(payload.newPassword, salt)
+    }
+
     accounts.value = accounts.value.map(account => account.id === profile.value?.id ? updatedProfile : account)
     localStorage.setItem('notion-clone-accounts', JSON.stringify(accounts.value))
     localStorage.setItem('notion-clone-profile', JSON.stringify(updatedProfile))
@@ -990,6 +1012,42 @@ function saveSettings() {
     settingsOpen.value = false
   } catch {
     settingsError.value = 'Your changes could not be saved in this browser.'
+  }
+}
+
+async function deleteAccount(payload) {
+  if (!profile.value || !payload?.currentPassword) {
+    settingsError.value = 'Enter your current password to delete the account.'
+    return
+  }
+
+  try {
+    const currentHash = await hashPassword(payload.currentPassword, profile.value.salt)
+    if (currentHash !== profile.value.passwordHash) {
+      settingsError.value = 'Current password is incorrect.'
+      return
+    }
+
+    const accountId = profile.value.id
+    accounts.value = accounts.value.filter(account => account.id !== accountId)
+    localStorage.setItem('notion-clone-accounts', JSON.stringify(accounts.value))
+
+    const accountPrefix = `-${accountId}`
+    for (let index = localStorage.length - 1; index >= 0; index -= 1) {
+      const key = localStorage.key(index)
+      if (key && (key.endsWith(accountPrefix) || key.includes(`-${accountId}`))) localStorage.removeItem(key)
+    }
+
+    localStorage.removeItem('notion-clone-profile')
+    localStorage.removeItem('notion-clone-session')
+    settingsOpen.value = false
+    profile.value = null
+    pages.value = []
+    trashedPages.value = []
+    activePageId.value = 1
+    viewMode.value = 'page'
+  } catch {
+    settingsError.value = 'Could not delete the account in this browser.'
   }
 }
 
@@ -1910,6 +1968,7 @@ function permanentlyDeletePage(pageId) {
       :theme="settingsTheme"
       @close="settingsOpen = false"
       @save="saveSettingsFromDialog"
+      @delete-account="deleteAccount"
     />
 
   </div>

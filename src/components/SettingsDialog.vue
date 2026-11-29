@@ -8,10 +8,13 @@ const props = defineProps({
   theme: String
 })
 
-const emit = defineEmits(['close', 'save'])
+const emit = defineEmits(['close', 'save', 'deleteAccount'])
 const name = ref('')
 const email = ref('')
 const theme = ref('system')
+const currentPassword = ref('')
+const newPassword = ref('')
+const confirmPassword = ref('')
 const error = ref('')
 
 watch(() => props.open, open => {
@@ -19,6 +22,9 @@ watch(() => props.open, open => {
   name.value = props.profile?.name || ''
   email.value = props.profile?.email || ''
   theme.value = props.theme || 'system'
+  currentPassword.value = ''
+  newPassword.value = ''
+  confirmPassword.value = ''
   error.value = ''
 })
 
@@ -27,7 +33,23 @@ function save() {
     error.value = 'Enter a name to continue.'
     return
   }
-  emit('save', { name: name.value, email: email.value, theme: theme.value })
+  emit('save', {
+    name: name.value,
+    email: email.value,
+    theme: theme.value,
+    currentPassword: currentPassword.value,
+    newPassword: newPassword.value,
+    confirmPassword: confirmPassword.value
+  })
+}
+
+function deleteAccount() {
+  if (!currentPassword.value) {
+    error.value = 'Enter your current password before deleting the account.'
+    return
+  }
+  if (!window.confirm('Delete this account and all of its local pages? This cannot be undone.')) return
+  emit('deleteAccount', { currentPassword: currentPassword.value })
 }
 </script>
 
@@ -51,8 +73,18 @@ function save() {
           <option value="system">System</option>
         </select>
         <p v-if="error" class="error-message" role="alert">{{ error }}</p>
+        <div class="settings-password-section">
+          <h3>Change password</h3>
+          <label for="settings-current-password">Current password</label>
+          <input id="settings-current-password" v-model="currentPassword" type="password" autocomplete="current-password" />
+          <label for="settings-new-password">New password</label>
+          <input id="settings-new-password" v-model="newPassword" type="password" autocomplete="new-password" />
+          <label for="settings-confirm-password">Confirm new password</label>
+          <input id="settings-confirm-password" v-model="confirmPassword" type="password" autocomplete="new-password" />
+        </div>
         <div class="settings-actions">
           <button type="button" class="settings-cancel" @click="emit('close')">Cancel</button>
+          <button type="button" class="settings-delete-account" @click="deleteAccount">Delete account</button>
           <button type="submit" class="settings-save">Save changes</button>
         </div>
       </form>
