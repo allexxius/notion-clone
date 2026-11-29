@@ -769,6 +769,7 @@ function openPageHistory() {
 
 function restorePageHistory(snapshot) {
   if (!currentPage.value || !snapshot) return
+  if (!window.confirm(`Restore “${snapshot.title || 'Untitled'}” from ${new Date(snapshot.savedAt).toLocaleString()}?`)) return
   currentPage.value.title = snapshot.title
   currentPage.value.content = snapshot.content
   currentPage.value.searchText = snapshot.searchText
@@ -776,6 +777,7 @@ function restorePageHistory(snapshot) {
   currentPage.value.dueDate = snapshot.dueDate
   currentPage.value.updatedAt = Date.now()
   editor.value?.commands.setContent(snapshot.content || '', { emitUpdate: true })
+  scheduleHistorySnapshot()
   historyOpen.value = false
 }
 
