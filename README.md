@@ -149,13 +149,13 @@ Profile update and account deletion require a JWT token.
 
 ## Storage behavior
 
-The current frontend primarily stores profile, accounts, pages, trash, history, theme, and active-page data in browser `localStorage`.
+Accounts, profile information, pages, page history, trash state, page properties, and page ordering are stored in MySQL through the Express backend.
 
-- Passwords use PBKDF2 for browser-local accounts.
-- Browser-local authentication is not suitable for production security.
-- Clearing browser storage resets local workspace data.
-- Uploaded images and files are limited and stored as browser data where supported.
-- The backend provides separate authentication and page API routes, but the frontend and backend should be integrated before relying on server-side persistence.
+- Passwords are hashed with bcrypt before being stored in the database.
+- JWTs authenticate profile, page, trash, and history requests.
+- Page history is stored as JSON snapshots in the `page_versions` table.
+- Browser `localStorage` may still retain temporary UI state, such as appearance preferences and active-page selections, and may be used as a frontend cache or fallback until full API integration is completed.
+- Clearing browser storage does not delete database records.
 
 ## Development notes
 
