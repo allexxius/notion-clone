@@ -1,22 +1,165 @@
-# Notion
+# Notion Clone
 
-A Notion-inspired personal workspace built with Vue 3 and Vite. Profile details and pages are stored locally in the current browser; there is no remote authentication or database.
+A Notion-inspired workspace built with Vue 3 and an optional Express/MySQL backend. The frontend includes account screens, isolated local workspaces, rich text editing, pages, search, trash, history, and presentation/settings features.
 
-## Development
+## Features
+
+- Browser-local account creation and login
+- Optional Express/JWT backend authentication
+- Account-separated local page storage
+- Rich-text editing with Tiptap
+- Headings, lists, tasks, quotes, code, dividers, tables, callouts, and equations
+- Images, audio, video, files, bookmarks, and web embeds
+- Page titles, icons, covers, status, and due dates
+- Page search, duplication, reordering, Trash, history, export, and print
+- Home, Inbox, Calendar, and page outlines
+- Light, dark, and system appearance modes
+
+## Tech stack
+
+### Frontend
+
+- Vue 3
+- Vite
+- Tiptap
+- KaTeX
+- Lucide Vue
+
+### Backend
+
+- Node.js
+- Express 5
+- MySQL 2
+- bcryptjs
+- JSON Web Tokens
+- dotenv
+- CORS
+
+## Project structure
+
+```text
+.
+├── src/
+│   ├── App.vue
+│   ├── main.js
+│   ├── style.css
+│   ├── components/
+│   ├── composables/
+│   ├── data/
+│   ├── editor/
+│   └── utils/
+├── backend/
+│   ├── server.js
+│   ├── db.js
+│   ├── routes/
+│   └── middleware/
+├── public/
+├── index.html
+├── package.json
+└── vite.config.js
+```
+
+## Run the frontend
+
+From the project root:
 
 ```sh
 npm install
 npm run dev
 ```
 
-Create a production build with `npm run build`.
+Vite normally serves the frontend at:
 
-## Project structure
+```text
+http://localhost:5173
+```
 
-- `src/App.vue` coordinates the authenticated workspace and shared state.
-- `src/components/` contains reusable screens and dialogs such as authentication, sidebar, Home, Search, Settings, Share, Trash, and Help.
-- `src/composables/` contains cross-component behavior such as theme application.
-- `src/data/` contains starter pages and page icon/cover options.
-- `src/editor/` contains custom Tiptap nodes for equations and media embeds.
-- `src/utils/` contains browser storage and password-hashing helpers.
-- `src/style.css` contains the shared application styles.
+## Build the frontend
+
+```sh
+npm run build
+npm run preview
+```
+
+## Run the backend
+
+The backend uses MySQL and environment variables.
+
+### 1. Configure MySQL
+
+Create a database and user tables expected by `backend/routes/auth.js` and `backend/routes/pages.js`. Required auth tables include a `users` table with:
+
+- `id`
+- `username`
+- `email`
+- `password_hash`
+
+### 2. Configure environment variables
+
+Create or update `backend/.env`:
+
+```env
+PORT=3000
+JWT_SECRET=replace_with_a_long_random_secret
+DB_HOST=localhost
+DB_USER=root
+DB_PASSWORD=your_mysql_password
+DB_NAME=notion_clone
+```
+
+### 3. Install and start
+
+```sh
+cd backend
+npm install
+npm run dev
+```
+
+Production-style start:
+
+```sh
+npm start
+```
+
+The API normally runs at:
+
+```text
+http://localhost:3000
+```
+
+## Backend endpoints
+
+### Auth
+
+- `POST /api/auth/register`
+- `POST /api/auth/login`
+- `PUT /api/auth/profile`
+- `DELETE /api/auth/profile`
+
+Profile update and account deletion require a JWT token.
+
+### Pages
+
+- Page routes are registered under `/api/pages`.
+
+### Health
+
+- `GET /`
+- `GET /api/health`
+
+## Storage behavior
+
+The current frontend primarily stores profile, accounts, pages, trash, history, theme, and active-page data in browser `localStorage`.
+
+- Passwords use PBKDF2 for browser-local accounts.
+- Browser-local authentication is not suitable for production security.
+- Clearing browser storage resets local workspace data.
+- Uploaded images and files are limited and stored as browser data where supported.
+- The backend provides separate authentication and page API routes, but the frontend and backend should be integrated before relying on server-side persistence.
+
+## Development notes
+
+- The frontend CORS origin is currently configured for `http://localhost:5173` in `backend/server.js`.
+- If Vite chooses another port, update the backend CORS origin or configure an environment-based allowed origin.
+- Use `npm run build` before committing frontend changes.
+- Keep `.env` and database credentials out of source control.

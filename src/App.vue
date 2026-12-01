@@ -13,6 +13,7 @@ import TaskItem from '@tiptap/extension-task-item'
 import { TextStyle } from '@tiptap/extension-text-style'
 import { Color } from '@tiptap/extension-color'
 import Highlight from '@tiptap/extension-highlight'
+import { apiRequest } from './utils/api.js'
 import Image from '@tiptap/extension-image'
 import { Table } from '@tiptap/extension-table'
 import { TableRow } from '@tiptap/extension-table-row'
@@ -23,7 +24,6 @@ import {
   Menu, MoreHorizontal, Minus, Quote, Redo2, Search, Share2, Sigma, Strikethrough, Undo2, X, Rows3, Columns3, Trash2, AudioLines, FileText, Globe, Bookmark, MessageSquareText
 } from 'lucide-vue-next'
 import Sidebar from './components/Sidebar.vue'
-import { hashPassword, newSalt } from './utils/accountAuth.js'
 import AuthScreen from './components/AuthScreen.vue'
 import HomeView from './components/HomeView.vue'
 import UtilityView from './components/UtilityView.vue'
@@ -132,7 +132,7 @@ const calendarDays = computed(() => {
       pages: pages.value.filter(page => {
         if (!page.updatedAt) return false
         const updated = new Date(page.updatedAt)
-          const updatedMatches = `${updated.getFullYear()}-${updated.getMonth()}-${updated.getDate()}` === dateKey
+        const updatedMatches = `${updated.getFullYear()}-${updated.getMonth()}-${updated.getDate()}` === dateKey
         let dueMatches = false
         if (page.dueDate) {
           const [dueYear, dueMonth, dueDay] = page.dueDate.split('-').map(Number)
@@ -487,78 +487,76 @@ const searchResults = computed(() => {
   )
 })
 
-watch(currentPage, page => {
+
+watch(currentPage, async page => {
   if (historyTimer) {
     window.clearTimeout(historyTimer)
     historyTimer = null
   }
+
   lastHistorySignature = ''
-  loadPageHistory(page?.id)
+
+  await loadPageHistory(page?.id)
+
   if (!editor.value) return
-  editor.value.commands.setContent(page?.content || '', { emitUpdate: false })
+
+  editor.value.commands.setContent(
+    page?.content || '',
+    { emitUpdate: false }
+  )
+
   nextTick(() => updateOutline(editor.value))
 }, { flush: 'post' })
 
-onMounted(() => {
+
+
+onMounted(async () => {
   window.addEventListener('equation-edit', handleEquationEdit)
-  try {
-    const savedAccounts = JSON.parse(localStorage.getItem('notion-clone-accounts') || '[]')
-    accounts.value = Array.isArray(savedAccounts) ? savedAccounts : []
-  } catch {
-    accounts.value = []
-  }
-  const savedSession = localStorage.getItem('notion-clone-session')
-  if (savedSession) {
+
+  // Restore user session
+  const savedProfile = localStorage.getItem('notion-clone-profile')
+  const savedToken = localStorage.getItem('notion-clone-token')
+
+  if (savedProfile && savedToken) {
     try {
-      const session = JSON.parse(savedSession)
-      profile.value = accounts.value.find(account => account.id === session.accountId) || null
-      if (profile.value) {
-        loadAccountWorkspace(profile.value)
-        localStorage.setItem('notion-clone-profile', JSON.stringify(profile.value))
+      const account = JSON.parse(savedProfile)
+      await loadAccountWorkspace(account)
+
+      // Open page from URL if one is specified
+      const linkedPageId = Number(
+        new URLSearchParams(window.location.hash.slice(1)).get('page')
+      )
+
+      if (pages.value.some(page => page.id === linkedPageId)) {
+        activePageId.value = linkedPageId
       }
-    } catch {
-      localStorage.removeItem('notion-clone-session')
+
+      lastSavedPages = JSON.stringify(pages.value)
+
+      if (currentPage.value) {
+        await loadPageHistory(currentPage.value.id)
+      }
+    } catch (error) {
+      console.error('Session restoration error:', error)
     }
   }
+
+  // Restore theme settings
   settingsTheme.value = localStorage.getItem('notion-clone-theme') || 'system'
   applyTheme(settingsTheme.value)
+
   themeMedia = window.matchMedia('(prefers-color-scheme: dark)')
+
   themeMediaHandler = () => {
     if (settingsTheme.value === 'system') applyTheme('system')
   }
+
   themeMedia.addEventListener?.('change', themeMediaHandler)
-  const savedPages = localStorage.getItem(workspaceKey('notion-clone-pages'))
-  if (savedPages) {
-    try {
-      const parsedPages = JSON.parse(savedPages)
-      if (Array.isArray(parsedPages)) {
-        pages.value = parsedPages.map(normalizePage)
-      }
-    } catch {
-      localStorage.removeItem(workspaceKey('notion-clone-pages'))
-    }
-  }
-  if (!pages.value.length) pages.value = starterPages.map(normalizePage)
 
-  const savedTrash = localStorage.getItem(workspaceKey('notion-clone-trash'))
-  if (savedTrash) {
-    try {
-      const parsedTrash = JSON.parse(savedTrash)
-      if (Array.isArray(parsedTrash)) trashedPages.value = parsedTrash.map(normalizePage)
-    } catch {
-      localStorage.removeItem(workspaceKey('notion-clone-trash'))
-    }
-  }
-
-  const savedActivePage = Number(localStorage.getItem(workspaceKey('notion-clone-active-page')))
-  const linkedPageId = Number(new URLSearchParams(window.location.hash.slice(1)).get('page'))
-  const requestedPageId = pages.value.some(page => page.id === linkedPageId) ? linkedPageId : savedActivePage
-  if (pages.value.some(page => page.id === requestedPageId)) activePageId.value = requestedPageId
-  lastSavedPages = JSON.stringify(pages.value)
-  if (currentPage.value) loadPageHistory(currentPage.value.id)
   window.addEventListener('keydown', handleWorkspaceKeydown)
   window.addEventListener('beforeunload', persistPages)
 })
+
 
 onBeforeUnmount(() => {
   window.removeEventListener('equation-edit', handleEquationEdit)
@@ -570,11 +568,13 @@ onBeforeUnmount(() => {
 })
 
 watch(pages, schedulePageSave, { deep: true })
-watch(trashedPages, value => {
-  localStorage.setItem(workspaceKey('notion-clone-trash'), JSON.stringify(value))
-}, { deep: true })
+
 watch(activePageId, value => {
-  localStorage.setItem(workspaceKey('notion-clone-active-page'), String(value))
+  localStorage.setItem(
+    workspaceKey('notion-clone-active-page'),
+    String(value)
+  )
+
   const url = new URL(window.location.href)
   url.hash = `page=${value}`
   window.history.replaceState(null, '', url)
@@ -586,67 +586,87 @@ const saveStatusText = computed(() => {
   return 'Saved'
 })
 
-function loadAccountWorkspace(account) {
+async function loadAccountWorkspace(account) {
   profile.value = account
-  if (!localStorage.getItem(workspaceKey('notion-clone-pages')) && !localStorage.getItem('notion-clone-legacy-migrated')) {
-    const legacyPages = localStorage.getItem('notion-clone-pages')
-    const legacyTrash = localStorage.getItem('notion-clone-trash')
-    const legacyActive = localStorage.getItem('notion-clone-active-page')
-    if (legacyPages) localStorage.setItem(workspaceKey('notion-clone-pages'), legacyPages)
-    if (legacyTrash) localStorage.setItem(workspaceKey('notion-clone-trash'), legacyTrash)
-    if (legacyActive) localStorage.setItem(workspaceKey('notion-clone-active-page'), legacyActive)
-    if (legacyPages || legacyTrash || legacyActive) {
-      localStorage.setItem('notion-clone-legacy-migrated', 'true')
-      localStorage.removeItem('notion-clone-pages')
-      localStorage.removeItem('notion-clone-trash')
-      localStorage.removeItem('notion-clone-active-page')
-    }
-  }
+
   pages.value = []
   trashedPages.value = []
 
-  const savedPages = localStorage.getItem(workspaceKey('notion-clone-pages'))
-  if (savedPages) {
-    try {
-      const parsedPages = JSON.parse(savedPages)
-      if (Array.isArray(parsedPages)) pages.value = parsedPages.map(normalizePage)
-    } catch {
-      localStorage.removeItem(workspaceKey('notion-clone-pages'))
+  try {
+    // Load active pages from MySQL
+    let databasePages = await apiRequest('/pages')
+
+    // Create starter pages for a new account
+    if (databasePages.length === 0) {
+      for (let i = 0; i < starterPages.length; i++) {
+        const page = starterPages[i]
+
+        const createdPage = await apiRequest('/pages', {
+          method: 'POST',
+          body: JSON.stringify({
+            ...page,
+            position: i
+          })
+        })
+
+        databasePages.push(createdPage)
+      }
     }
+
+    pages.value = databasePages.map(normalizePage)
+
+    // Load trash from MySQL
+    const databaseTrash = await apiRequest('/pages/trash')
+    trashedPages.value = databaseTrash.map(normalizePage)
+
+    // Restore the last active page
+    const savedActivePage = Number(
+      localStorage.getItem(workspaceKey('notion-clone-active-page'))
+    )
+
+    activePageId.value = pages.value.some(
+      page => page.id === savedActivePage
+    )
+      ? savedActivePage
+      : pages.value[0]?.id ?? null
+
+    lastSavedPages = JSON.stringify(pages.value)
+
+    viewMode.value = 'page'
+
+  } catch (err) {
+    console.error('Could not load workspace:', err)
+    saveState.value = 'error'
   }
-
-  if (!pages.value.length) pages.value = starterPages.map(normalizePage)
-
-  const savedTrash = localStorage.getItem(workspaceKey('notion-clone-trash'))
-  if (savedTrash) {
-    try {
-      const parsedTrash = JSON.parse(savedTrash)
-      if (Array.isArray(parsedTrash)) trashedPages.value = parsedTrash.map(normalizePage)
-    } catch {
-      localStorage.removeItem(workspaceKey('notion-clone-trash'))
-    }
-  }
-
-  const savedActivePage = Number(localStorage.getItem(workspaceKey('notion-clone-active-page')))
-  activePageId.value = pages.value.some(page => page.id === savedActivePage) ? savedActivePage : pages.value[0].id
-  lastSavedPages = JSON.stringify(pages.value)
-  viewMode.value = 'page'
 }
+
 
 function normalizePage(page) {
   const content = typeof page.content === 'string' ? page.content : ''
-  const hasHtmlContent = page.contentFormat === 'html'
+
+  // Support both MySQL and JavaScript field names
+  const isDatabasePage = page.owner_id !== undefined
+
+  const hasHtmlContent = page.contentFormat === 'html' || isDatabasePage
+
+  const updatedAtValue = page.updatedAt ?? page.updated_at
+
   return {
     ...page,
+    id: Number(page.id),
+    parentId: page.parentId ?? page.parent_id ?? null,
+    favorite: Boolean(page.favorite),
     content: hasHtmlContent ? content : plainTextToHtml(content),
     contentFormat: 'html',
-    searchText: typeof page.searchText === 'string' ? page.searchText : content,
+    searchText: page.searchText ?? page.search_text ?? content,
     cover: typeof page.cover === 'string' ? page.cover : '',
     status: typeof page.status === 'string' ? page.status : 'Not started',
-    dueDate: typeof page.dueDate === 'string' ? page.dueDate : '',
-    updatedAt: Number(page.updatedAt) || Number(page.id) || Date.now()
+    dueDate: page.dueDate ?? page.due_date ?? '',
+    deletedAt: page.deletedAt ?? page.deleted_at ?? null,
+    updatedAt: Number(updatedAtValue) || Date.parse(updatedAtValue) || Number(page.id) || Date.now()
   }
 }
+
 
 function schedulePageSave(value) {
   const serializedPages = JSON.stringify(value)
@@ -657,26 +677,52 @@ function schedulePageSave(value) {
   saveTimer = window.setTimeout(persistPages, 300)
 }
 
-function persistPages() {
+
+async function persistPages() {
   if (saveTimer) {
     window.clearTimeout(saveTimer)
     saveTimer = null
   }
 
+  if (!profile.value || !localStorage.getItem('notion-clone-token')) {
+    return
+  }
+
   const serializedPages = JSON.stringify(pages.value)
+
   if (serializedPages === lastSavedPages) {
     saveState.value = 'saved'
     return
   }
 
   try {
-    localStorage.setItem(workspaceKey('notion-clone-pages'), serializedPages)
-    lastSavedPages = serializedPages
+    for (const page of pages.value) {
+      await apiRequest(`/pages/${page.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          title: page.title,
+          icon: page.icon,
+          cover: page.cover,
+          content: page.content,
+          status: page.status,
+          dueDate: page.dueDate || null,
+          favorite: page.favorite,
+          searchText: page.searchText,
+          parentId: page.parentId || null,
+          position: page.position ?? 0
+        })
+      })
+    }
+
+    lastSavedPages = JSON.stringify(pages.value)
     saveState.value = 'saved'
-  } catch {
+
+  } catch (error) {
+    console.error('Page save error:', error)
     saveState.value = 'error'
   }
 }
+
 
 function updateOutline(activeEditor) {
   if (!activeEditor) return
@@ -712,32 +758,64 @@ function historyStorageKey(pageId) {
   return workspaceKey(`notion-clone-history-${pageId}`)
 }
 
-function loadPageHistory(pageId) {
+
+async function loadPageHistory(pageId) {
   if (!pageId) {
     historyItems.value = []
     historyPreview.value = null
     return
   }
+
   try {
-    const savedHistory = JSON.parse(localStorage.getItem(historyStorageKey(pageId)) || '[]')
-    historyItems.value = Array.isArray(savedHistory) ? savedHistory : []
-  } catch {
+    const savedHistory = await apiRequest(
+      `/pages/${pageId}/history`
+    )
+
+    historyItems.value = savedHistory.map(item => {
+      const snapshot = JSON.parse(item.content)
+
+      return {
+        ...snapshot,
+        id: item.id,
+        savedAt: new Date(item.created_at).getTime()
+      }
+    })
+
+  } catch (error) {
+    console.error('Load page history error:', error)
     historyItems.value = []
   }
+
   historyPreview.value = null
 }
 
+
+
 function scheduleHistorySnapshot() {
   if (!currentPage.value) return
+
   const page = currentPage.value
+
   const signature = `${page.id}|${page.title}|${page.content || ''}|${page.status || ''}|${page.dueDate || ''}`
+
   if (signature === lastHistorySignature) return
+
   lastHistorySignature = signature
-  if (historyTimer) window.clearTimeout(historyTimer)
-  historyTimer = window.setTimeout(() => saveHistorySnapshot(page), 5000)
+
+  if (historyTimer) {
+    window.clearTimeout(historyTimer)
+  }
+
+  historyTimer = window.setTimeout(async () => {
+    await saveHistorySnapshot(page)
+  }, 5000)
 }
 
-function saveHistorySnapshot(page) {
+
+
+async function saveHistorySnapshot(page) {
+  if (!page?.id) return
+
   const snapshot = {
     id: Date.now(),
     savedAt: Date.now(),
@@ -747,20 +825,44 @@ function saveHistorySnapshot(page) {
     status: page.status || 'Not started',
     dueDate: page.dueDate || ''
   }
-  const stored = [...historyItems.value.filter(item => item.content !== snapshot.content)]
-  stored.unshift(snapshot)
-  const capped = stored.slice(0, 20)
-  historyItems.value = capped
-  localStorage.setItem(historyStorageKey(page.id), JSON.stringify(capped))
+
+  const stored = [
+    ...historyItems.value.filter(
+      item => item.content !== snapshot.content
+    )
+  ]
+
+  if (stored.length >= 20) {
+    // Keep the history limited to 20 versions
+    stored.length = 19
+  }
+
+  try {
+    await apiRequest(`/pages/${page.id}/history`, {
+      method: 'POST',
+      body: JSON.stringify(snapshot)
+    })
+
+    stored.unshift(snapshot)
+    historyItems.value = stored
+
+  } catch (error) {
+    console.error('Save history error:', error)
+  }
 }
 
-function openPageHistory() {
+
+
+async function openPageHistory() {
   if (!currentPage.value) return
-  loadPageHistory(currentPage.value.id)
+
+  await loadPageHistory(currentPage.value.id)
+
   historyPreview.value = null
   historyOpen.value = true
   pageMenuOpen.value = false
 }
+
 
 function restorePageHistory(snapshot) {
   if (!currentPage.value || !snapshot) return
@@ -791,81 +893,109 @@ function escapeHtml(text) {
   })[character])
 }
 
+
 async function createAccount(payload) {
   const displayName = payload.name.trim()
   const displayEmail = payload.email.trim()
+
   if (!displayName) {
     error.value = 'Please enter your name.'
     return
   }
-  if (accounts.value.some(account => account.name.toLocaleLowerCase() === displayName.toLocaleLowerCase())) {
-    error.value = 'That account name is already in use.'
+
+  if (!displayEmail) {
+    error.value = 'Please enter your email.'
     return
   }
+
   if (payload.password.length < 8) {
     error.value = 'Password must be at least 8 characters.'
     return
   }
+
   if (payload.password !== payload.confirmPassword) {
     error.value = 'Passwords do not match.'
     return
   }
 
   try {
-    const salt = newSalt()
-    const account = {
-      id: crypto.randomUUID?.() || String(Date.now()),
-      name: displayName,
-      email: displayEmail,
-      salt,
-      passwordHash: await hashPassword(payload.password, salt)
-    }
-    accounts.value.push(account)
-    localStorage.setItem('notion-clone-accounts', JSON.stringify(accounts.value))
-    loadAccountWorkspace(account)
-    localStorage.setItem('notion-clone-profile', JSON.stringify(account))
-    localStorage.setItem('notion-clone-session', JSON.stringify({ accountId: account.id }))
+    const data = await apiRequest('/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: displayName,
+        email: displayEmail,
+        password: payload.password
+      })
+    })
+
+    localStorage.setItem('notion-clone-token', data.token)
+
+    await loadAccountWorkspace(data.user)
+
+    localStorage.setItem(
+      'notion-clone-profile',
+      JSON.stringify(data.user)
+    )
+
+    localStorage.setItem(
+      'notion-clone-session',
+      JSON.stringify({ accountId: data.user.id })
+    )
+
     password.value = ''
     confirmPassword.value = ''
     error.value = ''
-  } catch {
-    error.value = 'Could not create the account in this browser.'
+  } catch (err) {
+    error.value = err.message
   }
 }
 
+
+
 async function logIn(payload) {
   const displayName = payload.name.trim()
+
   if (!displayName) {
     error.value = 'Please enter your account name.'
     return
   }
+
   if (!payload.password) {
     error.value = 'Please enter your password.'
     return
   }
 
-  const account = accounts.value.find(item => item.name.toLocaleLowerCase() === displayName.toLocaleLowerCase())
-  if (!account) {
-    error.value = 'No account found with that name.'
-    return
-  }
-
   try {
-    const hash = await hashPassword(payload.password, account.salt)
-    if (hash !== account.passwordHash) {
-      error.value = 'Incorrect password.'
-      return
-    }
-    loadAccountWorkspace(account)
-    localStorage.setItem('notion-clone-profile', JSON.stringify(account))
-    localStorage.setItem('notion-clone-session', JSON.stringify({ accountId: account.id }))
+    const data = await apiRequest('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: displayName,
+        password: payload.password
+      })
+    })
+
+    localStorage.setItem('notion-clone-token', data.token)
+
+    await loadAccountWorkspace(data.user)
+
+    localStorage.setItem(
+      'notion-clone-profile',
+      JSON.stringify(data.user)
+    )
+
+    localStorage.setItem(
+      'notion-clone-session',
+      JSON.stringify({ accountId: data.user.id })
+    )
+
     password.value = ''
     confirmPassword.value = ''
     error.value = ''
-  } catch {
-    error.value = 'Could not verify the password in this browser.'
+  } catch (err) {
+    error.value = err.message
   }
 }
+
 
 function logOut() {
   localStorage.removeItem('notion-clone-profile')
@@ -941,19 +1071,22 @@ function openHelp() {
   helpOpen.value = true
 }
 
+
 function resetWorkspace() {
-  if (!window.confirm('Reset this workspace? Accounts, profile, pages, and trash will be deleted from this browser.')) return
+  if (!window.confirm('Reset local workspace data? This will sign you out and clear locally stored preferences. Your database account and pages will not be deleted.')) {
+    return
+  }
+
   localStorage.removeItem('notion-clone-profile')
   localStorage.removeItem('notion-clone-session')
-  localStorage.removeItem('notion-clone-accounts')
-  localStorage.removeItem(workspaceKey('notion-clone-pages'))
-  localStorage.removeItem(workspaceKey('notion-clone-trash'))
-  localStorage.removeItem(workspaceKey('notion-clone-active-page'))
+  localStorage.removeItem('notion-clone-token')
   localStorage.removeItem('notion-clone-theme')
   localStorage.removeItem('notion-clone-legacy-migrated')
+
   window.location.hash = ''
   window.location.reload()
 }
+
 
 function openSettings() {
   settingsName.value = profile.value?.name || ''
@@ -970,50 +1103,58 @@ function saveSettingsFromDialog(payload) {
   saveSettings(payload)
 }
 
+
 async function saveSettings(payload = {}) {
   const displayName = settingsName.value.trim()
+  const displayEmail = settingsEmail.value.trim()
+
   if (!displayName) {
     settingsError.value = 'Enter a name to continue.'
     return
   }
 
-  const wantsPasswordChange = payload.currentPassword || payload.newPassword || payload.confirmPassword
-  const updatedProfile = { ...profile.value, name: displayName, email: settingsEmail.value.trim() }
-  try {
-    if (wantsPasswordChange) {
-      if (!payload.currentPassword || !payload.newPassword || !payload.confirmPassword) {
-        settingsError.value = 'Complete all password fields to change your password.'
-        return
-      }
-      if (payload.newPassword.length < 8) {
-        settingsError.value = 'New password must be at least 8 characters.'
-        return
-      }
-      if (payload.newPassword !== payload.confirmPassword) {
-        settingsError.value = 'New passwords do not match.'
-        return
-      }
-      const currentHash = await hashPassword(payload.currentPassword, profile.value.salt)
-      if (currentHash !== profile.value.passwordHash) {
-        settingsError.value = 'Current password is incorrect.'
-        return
-      }
-      const salt = newSalt()
-      updatedProfile.salt = salt
-      updatedProfile.passwordHash = await hashPassword(payload.newPassword, salt)
-    }
+  if (!displayEmail) {
+    settingsError.value = 'Enter an email to continue.'
+    return
+  }
 
-    accounts.value = accounts.value.map(account => account.id === profile.value?.id ? updatedProfile : account)
-    localStorage.setItem('notion-clone-accounts', JSON.stringify(accounts.value))
-    localStorage.setItem('notion-clone-profile', JSON.stringify(updatedProfile))
-    localStorage.setItem('notion-clone-theme', settingsTheme.value)
+  try {
+    const data = await apiRequest('/auth/profile', {
+      method: 'PUT',
+      body: JSON.stringify({
+        name: displayName,
+        email: displayEmail,
+        currentPassword: payload.currentPassword || '',
+        newPassword: payload.newPassword || '',
+        confirmPassword: payload.confirmPassword || ''
+      })
+    })
+
+    // Update local profile
+    profile.value = data.user
+
+    localStorage.setItem(
+      'notion-clone-profile',
+      JSON.stringify(data.user)
+    )
+
+    // Save theme preference locally
+    localStorage.setItem(
+      'notion-clone-theme',
+      settingsTheme.value
+    )
+
     applyTheme(settingsTheme.value)
-    profile.value = updatedProfile
+
+    settingsError.value = ''
     settingsOpen.value = false
-  } catch {
-    settingsError.value = 'Your changes could not be saved in this browser.'
+
+  } catch (error) {
+    settingsError.value = error.message
   }
 }
+
+
 
 async function deleteAccount(payload) {
   if (!profile.value || !payload?.currentPassword) {
@@ -1022,34 +1163,46 @@ async function deleteAccount(payload) {
   }
 
   try {
-    const currentHash = await hashPassword(payload.currentPassword, profile.value.salt)
-    if (currentHash !== profile.value.passwordHash) {
-      settingsError.value = 'Current password is incorrect.'
-      return
-    }
+    await apiRequest('/auth/profile', {
+      method: 'DELETE',
+      body: JSON.stringify({
+        currentPassword: payload.currentPassword
+      })
+    })
 
     const accountId = profile.value.id
-    accounts.value = accounts.value.filter(account => account.id !== accountId)
-    localStorage.setItem('notion-clone-accounts', JSON.stringify(accounts.value))
 
+    // Remove account-specific local storage
     const accountPrefix = `-${accountId}`
+
     for (let index = localStorage.length - 1; index >= 0; index -= 1) {
       const key = localStorage.key(index)
-      if (key && (key.endsWith(accountPrefix) || key.includes(`-${accountId}`))) localStorage.removeItem(key)
+
+      if (key && key.includes(accountPrefix)) {
+        localStorage.removeItem(key)
+      }
     }
 
+    // Remove session data
+    localStorage.removeItem('notion-clone-token')
     localStorage.removeItem('notion-clone-profile')
     localStorage.removeItem('notion-clone-session')
+
+    // Reset application state
     settingsOpen.value = false
     profile.value = null
     pages.value = []
     trashedPages.value = []
-    activePageId.value = 1
+    activePageId.value = null
     viewMode.value = 'page'
-  } catch {
-    settingsError.value = 'Could not delete the account in this browser.'
+
+    settingsError.value = ''
+
+  } catch (error) {
+    settingsError.value = error.message
   }
 }
+
 
 function openShare() {
   shareCopied.value = false
@@ -1077,15 +1230,43 @@ function handleWorkspaceKeydown(event) {
   }
 }
 
-function createPage() {
-  const now = Date.now()
-  const page = { id: now, title: 'Untitled', icon: '📄', favorite: false, content: '', searchText: '', contentFormat: 'html', cover: '', status: 'Not started', dueDate: '', updatedAt: now }
-  pages.value.push(page)
-  activePageId.value = page.id
-  viewMode.value = 'page'
-  iconPickerOpen.value = false
-  pageMenuOpen.value = false
+
+async function createPage() {
+  try {
+    const now = Date.now()
+
+    const newPage = await apiRequest('/pages', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: 'Untitled',
+        icon: '📄',
+        favorite: false,
+        content: '',
+        searchText: '',
+        cover: '',
+        status: 'Not started',
+        dueDate: null,
+        position: pages.value.length
+      })
+    })
+
+    const page = normalizePage(newPage)
+
+    pages.value.push(page)
+    activePageId.value = page.id
+    viewMode.value = 'page'
+    iconPickerOpen.value = false
+    pageMenuOpen.value = false
+
+    lastSavedPages = JSON.stringify(pages.value)
+    saveState.value = 'saved'
+
+  } catch (error) {
+    console.error('Create page error:', error)
+    saveState.value = 'error'
+  }
 }
+
 
 function openLinkPopover() {
   linkUrl.value = editor.value?.getAttributes('link').href || ''
@@ -1592,66 +1773,117 @@ function toggleFavorite() {
   pageMenuOpen.value = false
 }
 
-function deleteCurrentPage() {
+
+async function deleteCurrentPage() {
   if (pages.value.length <= 1 || !currentPage.value) return
-  const confirmed = window.confirm(`Move “${currentPage.value.title}” to Trash?`)
+
+  const confirmed = window.confirm(
+    `Move “${currentPage.value.title}” to Trash?`
+  )
+
   if (!confirmed) return
 
-  const deletedPage = { ...currentPage.value, deletedAt: Date.now() }
-  pages.value = pages.value.filter(page => page.id !== activePageId.value)
-  trashedPages.value.unshift(deletedPage)
-  activePageId.value = pages.value[0].id
-  pageMenuOpen.value = false
-  iconPickerOpen.value = false
+  try {
+    const deletedPage = { ...currentPage.value }
+
+    await apiRequest(`/pages/${deletedPage.id}`, {
+      method: 'DELETE'
+    })
+
+    deletedPage.deletedAt = new Date().toISOString()
+
+    pages.value = pages.value.filter(
+      page => page.id !== deletedPage.id
+    )
+
+    trashedPages.value.unshift(deletedPage)
+
+    activePageId.value = pages.value[0].id
+    pageMenuOpen.value = false
+    iconPickerOpen.value = false
+
+    lastSavedPages = JSON.stringify(pages.value)
+    saveState.value = 'saved'
+
+  } catch (error) {
+    console.error('Delete page error:', error)
+    saveState.value = 'error'
+  }
 }
 
-function restorePage(pageId) {
-  const pageIndex = trashedPages.value.findIndex(page => page.id === pageId)
+
+
+async function restorePage(pageId) {
+  const pageIndex = trashedPages.value.findIndex(
+    page => page.id === pageId
+  )
+
   if (pageIndex < 0) return
-  const [page] = trashedPages.value.splice(pageIndex, 1)
-  delete page.deletedAt
-  pages.value.push(page)
-  activePageId.value = page.id
-  viewMode.value = 'page'
-  trashOpen.value = false
+
+  try {
+    await apiRequest(`/pages/${pageId}/restore`, {
+      method: 'PATCH'
+    })
+
+    const [page] = trashedPages.value.splice(pageIndex, 1)
+
+    delete page.deletedAt
+
+    pages.value.push(page)
+    activePageId.value = page.id
+    viewMode.value = 'page'
+    trashOpen.value = false
+
+    lastSavedPages = JSON.stringify(pages.value)
+    saveState.value = 'saved'
+
+  } catch (error) {
+    console.error('Restore page error:', error)
+    saveState.value = 'error'
+  }
 }
 
-function permanentlyDeletePage(pageId) {
-  const page = trashedPages.value.find(item => item.id === pageId)
+
+
+async function permanentlyDeletePage(pageId) {
+  const page = trashedPages.value.find(
+    item => item.id === pageId
+  )
+
   if (!page) return
-  if (!window.confirm(`Permanently delete “${page.title}”? This cannot be undone.`)) return
-  trashedPages.value = trashedPages.value.filter(item => item.id !== pageId)
+
+  if (!window.confirm(
+    `Permanently delete “${page.title}”? This cannot be undone.`
+  )) return
+
+  try {
+    await apiRequest(`/pages/${pageId}/permanent`, {
+      method: 'DELETE'
+    })
+
+    trashedPages.value = trashedPages.value.filter(
+      item => item.id !== pageId
+    )
+
+    saveState.value = 'saved'
+
+  } catch (error) {
+    console.error('Permanent delete error:', error)
+    saveState.value = 'error'
+  }
 }
+
 
 </script>
 
 <template>
-  <AuthScreen
-    v-if="!signedIn"
-    :error="error"
-    @login="logIn"
-    @create="createAccount"
-  />
+  <AuthScreen v-if="!signedIn" :error="error" @login="logIn" @create="createAccount" />
 
   <div v-else class="app-layout" :class="{ 'sidebar-closed': !sidebarOpen }">
-    <Sidebar
-      v-if="sidebarOpen"
-      :pages="pages"
-      :active-page="activePageId"
-      :profile="profile"
-      @select-page="selectPage"
-      @create-page="createPage"
-      @reorder-pages="reorderPages"
-      @move-page="movePage"
-      @open-search="openSearch"
-      @open-settings="openSettings"
-      @open-trash="trashOpen = true"
-      @open-help="openHelp"
-      @open-home="openHome"
-      @open-inbox="openInbox"
-      @open-calendar="openCalendar"
-      @logout="logOut"
-    />
+    <Sidebar v-if="sidebarOpen" :pages="pages" :active-page="activePageId" :profile="profile" @select-page="selectPage"
+      @create-page="createPage" @reorder-pages="reorderPages" @move-page="movePage" @open-search="openSearch"
+      @open-settings="openSettings" @open-trash="trashOpen = true" @open-help="openHelp" @open-home="openHome"
+      @open-inbox="openInbox" @open-calendar="openCalendar" @logout="logOut" />
 
     <main class="main-content">
       <header class="topbar">
@@ -1662,12 +1894,18 @@ function permanentlyDeletePage(pageId) {
           <span class="breadcrumb-icon">{{ profile.name.charAt(0).toUpperCase() }}</span>
           <span>{{ profile.name }}'s Workspace</span>
           <ChevronRight :size="14" />
-          <span class="breadcrumb-current">{{ viewMode === 'page' ? currentPage?.title : viewMode.charAt(0).toUpperCase() + viewMode.slice(1) }}</span>
+          <span class="breadcrumb-current">{{ viewMode === 'page' ? currentPage?.title :
+            viewMode.charAt(0).toUpperCase() + viewMode.slice(1) }}</span>
         </div>
         <div class="topbar-actions">
           <span class="updated-text" role="status" aria-live="polite">{{ saveStatusText }}</span>
-          <button v-if="viewMode === 'page'" class="topbar-icon" type="button" title="Toggle page outline" :aria-pressed="outlineOpen" @click="outlineOpen = !outlineOpen"><List :size="16" /></button>
-          <button class="share-button" type="button" @click="openShare"><Share2 :size="15" /> Share</button>
+          <button v-if="viewMode === 'page'" class="topbar-icon" type="button" title="Toggle page outline"
+            :aria-pressed="outlineOpen" @click="outlineOpen = !outlineOpen">
+            <List :size="16" />
+          </button>
+          <button class="share-button" type="button" @click="openShare">
+            <Share2 :size="15" /> Share
+          </button>
           <div class="page-menu-wrap">
             <button class="topbar-icon" type="button" title="More options" @click="pageMenuOpen = !pageMenuOpen">
               <MoreHorizontal :size="19" />
@@ -1690,43 +1928,23 @@ function permanentlyDeletePage(pageId) {
         </div>
       </header>
 
-      <HomeView
-        v-if="viewMode === 'home'"
-        :pages="pages"
-        @create-page="createPage"
-        @select-page="selectPage"
-      />
+      <HomeView v-if="viewMode === 'home'" :pages="pages" @create-page="createPage" @select-page="selectPage" />
 
-      <UtilityView
-        v-else-if="viewMode === 'inbox'"
-        mode="inbox"
-        :inbox-items="inboxItems"
-        @select-page="selectPage"
-      />
+      <UtilityView v-else-if="viewMode === 'inbox'" mode="inbox" :inbox-items="inboxItems" @select-page="selectPage" />
 
-      <UtilityView
-        v-else-if="viewMode === 'calendar'"
-        mode="calendar"
-        :calendar-days="calendarDays"
-        :calendar-label="calendarLabel"
-        @select-page="selectPage"
-        @move-calendar-month="moveCalendarMonth"
-      />
+      <UtilityView v-else-if="viewMode === 'calendar'" mode="calendar" :calendar-days="calendarDays"
+        :calendar-label="calendarLabel" @select-page="selectPage" @move-calendar-month="moveCalendarMonth" />
 
       <div v-else-if="currentPage" class="page-container" :class="{ 'with-outline': outlineOpen }">
         <aside v-if="outlineOpen && outlineItems.length" class="page-outline">
           <p>On this page</p>
-          <button
-            v-for="item in outlineItems"
-            :key="item.id"
-            type="button"
-            :class="`outline-level-${item.level}`"
-            @click="scrollToHeading(item)"
-          >{{ item.text }}</button>
+          <button v-for="item in outlineItems" :key="item.id" type="button" :class="`outline-level-${item.level}`"
+            @click="scrollToHeading(item)">{{ item.text }}</button>
         </aside>
         <article class="page-content" :class="{ 'has-cover': currentPage.cover }">
           <div v-if="currentPage.cover" :class="['page-cover', currentPage.cover]">
-            <button type="button" class="page-cover-change" @click="coverPickerOpen = !coverPickerOpen">Change cover</button>
+            <button type="button" class="page-cover-change" @click="coverPickerOpen = !coverPickerOpen">Change
+              cover</button>
           </div>
           <div v-else class="page-cover-control">
             <button type="button" @click="coverPickerOpen = !coverPickerOpen">Add cover</button>
@@ -1734,35 +1952,30 @@ function permanentlyDeletePage(pageId) {
           <div v-if="coverPickerOpen" class="cover-picker">
             <div class="icon-picker-heading">Choose a cover</div>
             <div class="cover-grid">
-              <button v-for="cover in pageCovers" :key="cover.id" type="button" :class="cover.className" :title="cover.label" :aria-label="cover.label" @click="setPageCover(cover.className)"></button>
+              <button v-for="cover in pageCovers" :key="cover.id" type="button" :class="cover.className"
+                :title="cover.label" :aria-label="cover.label" @click="setPageCover(cover.className)"></button>
             </div>
-            <button v-if="currentPage.cover" type="button" class="remove-icon" @click="setPageCover('')">Remove cover</button>
+            <button v-if="currentPage.cover" type="button" class="remove-icon" @click="setPageCover('')">Remove
+              cover</button>
           </div>
           <div class="page-icon-control">
-            <button
-              class="page-icon-large"
-              type="button"
+            <button class="page-icon-large" type="button"
               :aria-label="currentPage.icon ? 'Change page icon' : 'Add page icon'"
-              @click="iconPickerOpen = !iconPickerOpen"
-            >
+              @click="iconPickerOpen = !iconPickerOpen">
               {{ currentPage.icon || '+' }}
             </button>
             <div v-if="iconPickerOpen" class="icon-picker">
               <div class="icon-picker-heading">Choose an icon</div>
               <div class="icon-grid">
-                <button v-for="icon in pageIcons" :key="icon" type="button" :aria-label="`Set page icon to ${icon}`" @click="setPageIcon(icon)">
+                <button v-for="icon in pageIcons" :key="icon" type="button" :aria-label="`Set page icon to ${icon}`"
+                  @click="setPageIcon(icon)">
                   {{ icon }}
                 </button>
               </div>
               <button class="remove-icon" type="button" @click="setPageIcon('')">Remove icon</button>
             </div>
           </div>
-          <input
-            v-model="currentPage.title"
-            class="page-title-input"
-            aria-label="Page title"
-            placeholder="Untitled"
-          />
+          <input v-model="currentPage.title" class="page-title-input" aria-label="Page title" placeholder="Untitled" />
           <div class="page-properties">
             <label>
               <span>Status</span>
@@ -1778,87 +1991,158 @@ function permanentlyDeletePage(pageId) {
             </label>
           </div>
           <div class="editor-toolbar" role="toolbar" aria-label="Text formatting">
-            <button type="button" title="Bold" aria-label="Bold" :class="{ active: editor?.isActive('bold') }" @mousedown.prevent @click="runEditorCommand(chain => chain.toggleBold())"><Bold :size="16" /></button>
-            <button type="button" title="Italic" aria-label="Italic" :class="{ active: editor?.isActive('italic') }" @mousedown.prevent @click="runEditorCommand(chain => chain.toggleItalic())"><Italic :size="16" /></button>
+            <button type="button" title="Bold" aria-label="Bold" :class="{ active: editor?.isActive('bold') }"
+              @mousedown.prevent @click="runEditorCommand(chain => chain.toggleBold())">
+              <Bold :size="16" />
+            </button>
+            <button type="button" title="Italic" aria-label="Italic" :class="{ active: editor?.isActive('italic') }"
+              @mousedown.prevent @click="runEditorCommand(chain => chain.toggleItalic())">
+              <Italic :size="16" />
+            </button>
             <div class="color-control">
-              <button type="button" title="Text color" aria-label="Text color" :class="{ active: colorOpen }" @mousedown.prevent @click="colorOpen = !colorOpen"><Palette :size="16" /></button>
+              <button type="button" title="Text color" aria-label="Text color" :class="{ active: colorOpen }"
+                @mousedown.prevent @click="colorOpen = !colorOpen">
+                <Palette :size="16" />
+              </button>
               <div v-if="colorOpen" class="color-popover">
                 <div class="color-tabs">
-                  <button type="button" :class="{ active: colorMode === 'text' }" @click="colorMode = 'text'">Text</button>
-                  <button type="button" :class="{ active: colorMode === 'highlight' }" @click="colorMode = 'highlight'">Highlight</button>
+                  <button type="button" :class="{ active: colorMode === 'text' }"
+                    @click="colorMode = 'text'">Text</button>
+                  <button type="button" :class="{ active: colorMode === 'highlight' }"
+                    @click="colorMode = 'highlight'">Highlight</button>
                 </div>
                 <div class="color-grid">
-                  <button v-for="color in ['#37352f', '#787774', '#d44c47', '#d9730d', '#448361', '#0b6e99', '#6940a5', '#ad1a72']" :key="color" type="button" :title="color" :aria-label="`Apply ${color}`" :style="{ background: color }" @mousedown.prevent @click="applyColor(color)"></button>
+                  <button
+                    v-for="color in ['#37352f', '#787774', '#d44c47', '#d9730d', '#448361', '#0b6e99', '#6940a5', '#ad1a72']"
+                    :key="color" type="button" :title="color" :aria-label="`Apply ${color}`"
+                    :style="{ background: color }" @mousedown.prevent @click="applyColor(color)"></button>
                 </div>
                 <button type="button" class="remove-formatting" @click="removeColorFormatting">Remove color</button>
               </div>
             </div>
             <div class="link-control">
-              <button type="button" title="Add link" aria-label="Add link" :class="{ active: editor?.isActive('link') }" @mousedown.prevent @click="openLinkPopover"><Link2 :size="16" /></button>
+              <button type="button" title="Add link" aria-label="Add link" :class="{ active: editor?.isActive('link') }"
+                @mousedown.prevent @click="openLinkPopover">
+                <Link2 :size="16" />
+              </button>
               <div v-if="linkOpen" class="link-popover">
-                <input v-model="linkUrl" type="url" placeholder="https://example.com" aria-label="Link destination" @keydown.enter.prevent="applyLink" />
+                <input v-model="linkUrl" type="url" placeholder="https://example.com" aria-label="Link destination"
+                  @keydown.enter.prevent="applyLink" />
                 <div class="link-actions">
-                  <button v-if="editor?.isActive('link')" type="button" class="link-remove" @click="linkUrl = ''; applyLink">Remove</button>
+                  <button v-if="editor?.isActive('link')" type="button" class="link-remove"
+                    @click="linkUrl = ''; applyLink">Remove</button>
                   <button type="button" class="link-apply" @click="applyLink">Apply</button>
                 </div>
               </div>
             </div>
             <span class="toolbar-divider"></span>
-            <button type="button" title="Heading 1" aria-label="Heading 1" :class="{ active: editor?.isActive('heading', { level: 1 }) }" @mousedown.prevent @click="runEditorCommand(chain => chain.toggleHeading({ level: 1 }))"><Heading1 :size="17" /></button>
-            <button type="button" title="Heading 2" aria-label="Heading 2" :class="{ active: editor?.isActive('heading', { level: 2 }) }" @mousedown.prevent @click="runEditorCommand(chain => chain.toggleHeading({ level: 2 }))"><Heading2 :size="17" /></button>
+            <button type="button" title="Heading 1" aria-label="Heading 1"
+              :class="{ active: editor?.isActive('heading', { level: 1 }) }" @mousedown.prevent
+              @click="runEditorCommand(chain => chain.toggleHeading({ level: 1 }))">
+              <Heading1 :size="17" />
+            </button>
+            <button type="button" title="Heading 2" aria-label="Heading 2"
+              :class="{ active: editor?.isActive('heading', { level: 2 }) }" @mousedown.prevent
+              @click="runEditorCommand(chain => chain.toggleHeading({ level: 2 }))">
+              <Heading2 :size="17" />
+            </button>
             <span class="toolbar-divider"></span>
-            <button type="button" title="Bulleted list" aria-label="Bulleted list" :class="{ active: editor?.isActive('bulletList') }" @mousedown.prevent @click="runEditorCommand(chain => chain.toggleBulletList())"><List :size="17" /></button>
-            <button type="button" title="Numbered list" aria-label="Numbered list" :class="{ active: editor?.isActive('orderedList') }" @mousedown.prevent @click="runEditorCommand(chain => chain.toggleOrderedList())"><ListOrdered :size="17" /></button>
-            <button type="button" title="To-do list" aria-label="To-do list" :class="{ active: editor?.isActive('taskList') }" @mousedown.prevent @click="runEditorCommand(chain => chain.toggleTaskList())"><ListTodo :size="17" /></button>
-            <button type="button" title="Divider" aria-label="Divider" @mousedown.prevent @click="runEditorCommand(chain => chain.setHorizontalRule())"><Minus :size="16" /></button>
+            <button type="button" title="Bulleted list" aria-label="Bulleted list"
+              :class="{ active: editor?.isActive('bulletList') }" @mousedown.prevent
+              @click="runEditorCommand(chain => chain.toggleBulletList())">
+              <List :size="17" />
+            </button>
+            <button type="button" title="Numbered list" aria-label="Numbered list"
+              :class="{ active: editor?.isActive('orderedList') }" @mousedown.prevent
+              @click="runEditorCommand(chain => chain.toggleOrderedList())">
+              <ListOrdered :size="17" />
+            </button>
+            <button type="button" title="To-do list" aria-label="To-do list"
+              :class="{ active: editor?.isActive('taskList') }" @mousedown.prevent
+              @click="runEditorCommand(chain => chain.toggleTaskList())">
+              <ListTodo :size="17" />
+            </button>
+            <button type="button" title="Divider" aria-label="Divider" @mousedown.prevent
+              @click="runEditorCommand(chain => chain.setHorizontalRule())">
+              <Minus :size="16" />
+            </button>
             <template v-if="editor?.isActive('calloutBlock')">
               <span class="toolbar-divider"></span>
-              <button v-for="icon in ['💡', '⚠️', '✅', '📌', '❗']" :key="icon" type="button" :title="`Set callout icon ${icon}`" :aria-label="`Set callout icon ${icon}`" @mousedown.prevent @click="setSelectedCalloutIcon(icon)">{{ icon }}</button>
-              <button type="button" title="Gray callout" aria-label="Gray callout" @mousedown.prevent @click="setSelectedCalloutTone('gray')">Gray</button>
-              <button type="button" title="Blue callout" aria-label="Blue callout" @mousedown.prevent @click="setSelectedCalloutTone('blue')">Blue</button>
-              <button type="button" title="Green callout" aria-label="Green callout" @mousedown.prevent @click="setSelectedCalloutTone('green')">Green</button>
-              <button type="button" title="Yellow callout" aria-label="Yellow callout" @mousedown.prevent @click="setSelectedCalloutTone('yellow')">Yellow</button>
+              <button v-for="icon in ['💡', '⚠️', '✅', '📌', '❗']" :key="icon" type="button"
+                :title="`Set callout icon ${icon}`" :aria-label="`Set callout icon ${icon}`" @mousedown.prevent
+                @click="setSelectedCalloutIcon(icon)">{{ icon }}</button>
+              <button type="button" title="Gray callout" aria-label="Gray callout" @mousedown.prevent
+                @click="setSelectedCalloutTone('gray')">Gray</button>
+              <button type="button" title="Blue callout" aria-label="Blue callout" @mousedown.prevent
+                @click="setSelectedCalloutTone('blue')">Blue</button>
+              <button type="button" title="Green callout" aria-label="Green callout" @mousedown.prevent
+                @click="setSelectedCalloutTone('green')">Green</button>
+              <button type="button" title="Yellow callout" aria-label="Yellow callout" @mousedown.prevent
+                @click="setSelectedCalloutTone('yellow')">Yellow</button>
             </template>
-            <button type="button" title="Quote" aria-label="Quote" :class="{ active: editor?.isActive('blockquote') }" @mousedown.prevent @click="runEditorCommand(chain => chain.toggleBlockquote())"><Quote :size="16" /></button>
+            <button type="button" title="Quote" aria-label="Quote" :class="{ active: editor?.isActive('blockquote') }"
+              @mousedown.prevent @click="runEditorCommand(chain => chain.toggleBlockquote())">
+              <Quote :size="16" />
+            </button>
             <div class="image-control">
-              <button type="button" title="Add image" aria-label="Add image" @mousedown.prevent @click="openImagePicker"><ImagePlus :size="16" /></button>
+              <button type="button" title="Add image" aria-label="Add image" @mousedown.prevent
+                @click="openImagePicker">
+                <ImagePlus :size="16" />
+              </button>
               <div v-if="imageOpen" class="image-popover">
                 <p>Add an image</p>
                 <input ref="imageFileInput" type="file" accept="image/*" @change="insertLocalImage" />
                 <span>or add a URL</span>
-                <input v-model="imageUrl" class="image-url-input" type="url" placeholder="https://example.com/image.jpg" @keydown.enter.prevent="insertImageUrl" />
+                <input v-model="imageUrl" class="image-url-input" type="url" placeholder="https://example.com/image.jpg"
+                  @keydown.enter.prevent="insertImageUrl" />
                 <p v-if="imageError" class="image-error">{{ imageError }}</p>
                 <button type="button" class="image-apply" @click="insertImageUrl">Add image</button>
               </div>
             </div>
             <div class="equation-control">
-              <button type="button" title="Add equation" aria-label="Add equation" @mousedown.prevent @click="openEquationPicker"><Sigma :size="16" /></button>
+              <button type="button" title="Add equation" aria-label="Add equation" @mousedown.prevent
+                @click="openEquationPicker">
+                <Sigma :size="16" />
+              </button>
               <div v-if="equationOpen" class="equation-popover">
                 <p>Equation</p>
-                <textarea v-model="equationText" class="equation-input" rows="3" placeholder="E = mc^2" @keydown.enter.ctrl.prevent="insertOrUpdateEquation"></textarea>
-                <button type="button" class="equation-apply" @click="insertOrUpdateEquation">{{ equationEditingPos === null ? 'Insert equation' : 'Update equation' }}</button>
+                <textarea v-model="equationText" class="equation-input" rows="3" placeholder="E = mc^2"
+                  @keydown.enter.ctrl.prevent="insertOrUpdateEquation"></textarea>
+                <button type="button" class="equation-apply" @click="insertOrUpdateEquation">{{ equationEditingPos ===
+                  null ?
+                  'Insert equation' : 'Update equation' }}</button>
               </div>
             </div>
             <div class="bookmark-control">
-              <button type="button" title="Add bookmark" aria-label="Add bookmark" @mousedown.prevent @click="openBookmarkPicker"><Bookmark :size="16" /></button>
+              <button type="button" title="Add bookmark" aria-label="Add bookmark" @mousedown.prevent
+                @click="openBookmarkPicker">
+                <Bookmark :size="16" />
+              </button>
               <div v-if="bookmarkOpen" class="bookmark-popover">
                 <p>Add a bookmark</p>
-                <input v-model="bookmarkUrl" class="bookmark-url-input" type="url" placeholder="https://example.com" @keydown.enter.prevent="insertBookmark" />
+                <input v-model="bookmarkUrl" class="bookmark-url-input" type="url" placeholder="https://example.com"
+                  @keydown.enter.prevent="insertBookmark" />
                 <p v-if="bookmarkError" class="bookmark-error">{{ bookmarkError }}</p>
                 <button type="button" class="bookmark-apply" @click="insertBookmark">Add bookmark</button>
               </div>
             </div>
             <div class="embed-control">
-              <button type="button" title="Embed page" aria-label="Embed page" @mousedown.prevent @click="openEmbedPicker"><Globe :size="16" /></button>
+              <button type="button" title="Embed page" aria-label="Embed page" @mousedown.prevent
+                @click="openEmbedPicker">
+                <Globe :size="16" />
+              </button>
               <div v-if="embedOpen" class="embed-popover">
                 <p>Embed a webpage</p>
-                <input v-model="embedUrl" class="embed-url-input" type="url" placeholder="https://example.com" @keydown.enter.prevent="insertWebEmbed" />
+                <input v-model="embedUrl" class="embed-url-input" type="url" placeholder="https://example.com"
+                  @keydown.enter.prevent="insertWebEmbed" />
                 <p v-if="embedError" class="embed-error">{{ embedError }}</p>
                 <button type="button" class="embed-apply" @click="insertWebEmbed">Embed page</button>
               </div>
             </div>
             <div class="file-control">
-              <button type="button" title="Add file" aria-label="Add file" @mousedown.prevent @click="openFilePicker"><FileText :size="16" /></button>
+              <button type="button" title="Add file" aria-label="Add file" @mousedown.prevent @click="openFilePicker">
+                <FileText :size="16" />
+              </button>
               <div v-if="fileOpen" class="file-popover">
                 <p>Upload a file</p>
                 <input ref="fileUploadInput" class="file-upload-input" type="file" @change="insertLocalFile" />
@@ -1866,111 +2150,118 @@ function permanentlyDeletePage(pageId) {
               </div>
             </div>
             <div class="audio-control">
-              <button type="button" title="Add audio" aria-label="Add audio" @mousedown.prevent @click="openAudioPicker"><AudioLines :size="16" /></button>
+              <button type="button" title="Add audio" aria-label="Add audio" @mousedown.prevent
+                @click="openAudioPicker">
+                <AudioLines :size="16" />
+              </button>
               <div v-if="audioOpen" class="audio-popover">
                 <p>Add audio</p>
-                <input v-model="audioUrl" class="audio-url-input" type="url" placeholder="https://example.com/audio.mp3" @keydown.enter.prevent="insertAudioUrl" />
+                <input v-model="audioUrl" class="audio-url-input" type="url" placeholder="https://example.com/audio.mp3"
+                  @keydown.enter.prevent="insertAudioUrl" />
                 <p v-if="audioError" class="audio-error">{{ audioError }}</p>
                 <button type="button" class="audio-apply" @click="insertAudioUrl">Embed audio</button>
               </div>
             </div>
             <div class="video-control">
-              <button type="button" title="Add video" aria-label="Add video" @mousedown.prevent @click="openVideoPicker"><Video :size="16" /></button>
+              <button type="button" title="Add video" aria-label="Add video" @mousedown.prevent
+                @click="openVideoPicker"><Video :size="16" /></button>
               <div v-if="videoOpen" class="video-popover">
                 <p>Add a video</p>
-                <input v-model="videoUrl" class="video-url-input" type="url" placeholder="YouTube, Vimeo, or MP4 URL" @keydown.enter.prevent="insertVideoUrl" />
+                <input v-model="videoUrl" class="video-url-input" type="url" placeholder="YouTube, Vimeo, or MP4 URL"
+                  @keydown.enter.prevent="insertVideoUrl" />
                 <p v-if="videoError" class="video-error">{{ videoError }}</p>
                 <button type="button" class="video-apply" @click="insertVideoUrl">Embed video</button>
               </div>
             </div>
             <template v-if="editor?.isActive('table')">
               <span class="toolbar-divider"></span>
-              <button type="button" title="Add row below" aria-label="Add row below" @mousedown.prevent @click="runEditorCommand(chain => chain.addRowAfter())"><Rows3 :size="16" /></button>
-              <button type="button" title="Delete row" aria-label="Delete row" @mousedown.prevent @click="runEditorCommand(chain => chain.deleteRow())"><Rows3 :size="16" /></button>
-              <button type="button" title="Add column after" aria-label="Add column after" @mousedown.prevent @click="runEditorCommand(chain => chain.addColumnAfter())"><Columns3 :size="16" /></button>
-              <button type="button" title="Delete column" aria-label="Delete column" @mousedown.prevent @click="runEditorCommand(chain => chain.deleteColumn())"><Columns3 :size="16" /></button>
-              <button type="button" title="Delete table" aria-label="Delete table" @mousedown.prevent @click="runEditorCommand(chain => chain.deleteTable())"><Trash2 :size="16" /></button>
+              <button type="button" title="Add row below" aria-label="Add row below" @mousedown.prevent
+                @click="runEditorCommand(chain => chain.addRowAfter())">
+                <Rows3 :size="16" />
+              </button>
+              <button type="button" title="Delete row" aria-label="Delete row" @mousedown.prevent
+                @click="runEditorCommand(chain => chain.deleteRow())">
+                <Rows3 :size="16" />
+              </button>
+              <button type="button" title="Add column after" aria-label="Add column after" @mousedown.prevent
+                @click="runEditorCommand(chain => chain.addColumnAfter())">
+                <Columns3 :size="16" />
+              </button>
+              <button type="button" title="Delete column" aria-label="Delete column" @mousedown.prevent
+                @click="runEditorCommand(chain => chain.deleteColumn())">
+                <Columns3 :size="16" />
+              </button>
+              <button type="button" title="Delete table" aria-label="Delete table" @mousedown.prevent
+                @click="runEditorCommand(chain => chain.deleteTable())">
+                <Trash2 :size="16" />
+              </button>
             </template>
             <span class="toolbar-spacer"></span>
-            <button type="button" title="Undo" aria-label="Undo" :disabled="!editor?.can().undo()" @mousedown.prevent @click="runEditorCommand(chain => chain.undo())"><Undo2 :size="16" /></button>
-            <button type="button" title="Redo" aria-label="Redo" :disabled="!editor?.can().redo()" @mousedown.prevent @click="runEditorCommand(chain => chain.redo())"><Redo2 :size="16" /></button>
+            <button type="button" title="Undo" aria-label="Undo" :disabled="!editor?.can().undo()" @mousedown.prevent
+              @click="runEditorCommand(chain => chain.undo())">
+              <Undo2 :size="16" />
+            </button>
+            <button type="button" title="Redo" aria-label="Redo" :disabled="!editor?.can().redo()" @mousedown.prevent
+              @click="runEditorCommand(chain => chain.redo())">
+              <Redo2 :size="16" />
+            </button>
           </div>
           <div class="editor-wrap" @keydown="handleEditorKeydown">
-            <BubbleMenu :editor="editor" :tippy-options="{ duration: 100, placement: 'top' }" class="selection-bubble-menu">
-              <button type="button" title="Bold" aria-label="Bold" :class="{ active: editor?.isActive('bold') }" @mousedown.prevent @click="runEditorCommand(chain => chain.toggleBold())"><Bold :size="15" /></button>
-              <button type="button" title="Italic" aria-label="Italic" :class="{ active: editor?.isActive('italic') }" @mousedown.prevent @click="runEditorCommand(chain => chain.toggleItalic())"><Italic :size="15" /></button>
-              <button type="button" title="Strikethrough" aria-label="Strikethrough" :class="{ active: editor?.isActive('strike') }" @mousedown.prevent @click="runEditorCommand(chain => chain.toggleStrike())"><Strikethrough :size="15" /></button>
+            <BubbleMenu :editor="editor" :tippy-options="{ duration: 100, placement: 'top' }"
+              class="selection-bubble-menu">
+              <button type="button" title="Bold" aria-label="Bold" :class="{ active: editor?.isActive('bold') }"
+                @mousedown.prevent @click="runEditorCommand(chain => chain.toggleBold())">
+                <Bold :size="15" />
+              </button>
+              <button type="button" title="Italic" aria-label="Italic" :class="{ active: editor?.isActive('italic') }"
+                @mousedown.prevent @click="runEditorCommand(chain => chain.toggleItalic())">
+                <Italic :size="15" />
+              </button>
+              <button type="button" title="Strikethrough" aria-label="Strikethrough"
+                :class="{ active: editor?.isActive('strike') }" @mousedown.prevent
+                @click="runEditorCommand(chain => chain.toggleStrike())">
+                <Strikethrough :size="15" />
+              </button>
               <span class="bubble-divider"></span>
-              <button type="button" title="Clear formatting" aria-label="Clear formatting" @mousedown.prevent @click="runEditorCommand(chain => chain.unsetAllMarks())"><X :size="15" /></button>
+              <button type="button" title="Clear formatting" aria-label="Clear formatting" @mousedown.prevent
+                @click="runEditorCommand(chain => chain.unsetAllMarks())">
+                <X :size="15" />
+              </button>
             </BubbleMenu>
             <div v-if="slashMenuOpen" class="slash-menu" role="listbox" aria-label="Block commands">
               <p class="slash-menu-label">Insert a block</p>
-              <button
-                v-for="(command, index) in filteredSlashCommands"
-                :key="command.id"
-                type="button"
-                role="option"
-                :aria-selected="index === slashActiveIndex"
-                :class="{ active: index === slashActiveIndex }"
-                @mousedown.prevent
-                @mouseenter="setSlashActiveIndex(index)"
-                @click="applySlashCommand(command)"
-              >
-                <span class="slash-command-icon"><component :is="command.icon" :size="17" /></span>
+              <button v-for="(command, index) in filteredSlashCommands" :key="command.id" type="button" role="option"
+                :aria-selected="index === slashActiveIndex" :class="{ active: index === slashActiveIndex }"
+                @mousedown.prevent @mouseenter="setSlashActiveIndex(index)" @click="applySlashCommand(command)">
+                <span class="slash-command-icon">
+                  <component :is="command.icon" :size="17" />
+                </span>
                 <span>{{ command.label }}</span>
               </button>
               <p v-if="!filteredSlashCommands.length" class="slash-menu-empty">No matching blocks</p>
             </div>
-            <EditorContent :editor="editor" class="page-editor" aria-label="Page content" @blur="slashMenuOpen = false" />
+            <EditorContent :editor="editor" class="page-editor" aria-label="Page content"
+              @blur="slashMenuOpen = false" />
           </div>
         </article>
       </div>
     </main>
 
-    <SearchDialog
-      :open="searchOpen"
-      :profile="profile"
-      :pages="pages"
-      @close="searchOpen = false"
-      @select-page="selectPage"
-    />
+    <SearchDialog :open="searchOpen" :profile="profile" :pages="pages" @close="searchOpen = false"
+      @select-page="selectPage" />
 
-    <HistoryDialog
-      :open="historyOpen"
-      :snapshots="historyItems"
-      @close="historyOpen = false"
-      @restore="restorePageHistory"
-    />
+    <HistoryDialog :open="historyOpen" :snapshots="historyItems" @close="historyOpen = false"
+      @restore="restorePageHistory" />
 
-    <TrashDialog
-      :open="trashOpen"
-      :pages="trashedPages"
-      @close="trashOpen = false"
-      @restore="restorePage"
-      @delete-forever="permanentlyDeletePage"
-    />
+    <TrashDialog :open="trashOpen" :pages="trashedPages" @close="trashOpen = false" @restore="restorePage"
+      @delete-forever="permanentlyDeletePage" />
 
-    <ShareDialog
-      :open="shareOpen"
-      :page="currentPage"
-      @close="shareOpen = false"
-    />
+    <ShareDialog :open="shareOpen" :page="currentPage" @close="shareOpen = false" />
 
-    <HelpDialog
-      :open="helpOpen"
-      @close="helpOpen = false"
-      @reset="resetWorkspace"
-    />
+    <HelpDialog :open="helpOpen" @close="helpOpen = false" @reset="resetWorkspace" />
 
-    <SettingsDialog
-      :open="settingsOpen"
-      :profile="profile"
-      :theme="settingsTheme"
-      @close="settingsOpen = false"
-      @save="saveSettingsFromDialog"
-      @delete-account="deleteAccount"
-    />
+    <SettingsDialog :open="settingsOpen" :profile="profile" :theme="settingsTheme" @close="settingsOpen = false"
+      @save="saveSettingsFromDialog" @delete-account="deleteAccount" />
 
   </div>
 </template>
-
